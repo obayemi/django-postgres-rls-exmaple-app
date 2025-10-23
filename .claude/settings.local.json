@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run:*)",
+      "Bash(uv add:*)",
+      "Bash(python manage.py makemigrations:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}
