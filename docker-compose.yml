@@ -2,7 +2,9 @@ version: '3.8'
 
 services:
   db:
-    image: postgres:17
+    build:
+      context: ./database
+      dockerfile: Dockerfile
     volumes:
       - postgres_data:/var/lib/postgresql/data
     environment:

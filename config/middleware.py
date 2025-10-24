@@ -4,12 +4,12 @@ Middleware for JWT claims parsing, role management, and PostgreSQL RLS.
 This module contains three middlewares:
 1. JWTClaimsMiddleware - Parses JWT token and adds claims to request
 2. RoleManagementMiddleware - Determines user role from claims and headers
-3. PostgresRLSMiddleware - Sets PostgreSQL session variables for RLS
+3. ProjectRLSMiddleware - Sets PostgreSQL session variables for RLS
 """
-from django.db import connection
 from django.utils.deprecation import MiddlewareMixin
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken
+from django_postgres_rls import PostgresRLSMiddleware
 import logging
 
 logger = logging.getLogger(__name__)
@@ -165,62 +165,46 @@ class RoleManagementMiddleware(MiddlewareMixin):
             return 'user'
 
 
-class PostgresRLSMiddleware(MiddlewareMixin):
+class ProjectRLSMiddleware(PostgresRLSMiddleware):
     """
-    Middleware to set PostgreSQL session variables for RLS.
+    Project-specific implementation of PostgreSQL RLS middleware.
 
     Reads user role from request.user_role (set by RoleManagementMiddleware)
-    and sets PostgreSQL session variables used by RLS policies.
-
-    Sets:
-    - 'app.current_user_id': The authenticated user's ID
-    - 'app.current_user_role': The active role (from request.user_role)
+    and uses django-postgres-rls package to switch PostgreSQL roles.
 
     Dependencies:
     - Must run after RoleManagementMiddleware
     """
 
-    def process_request(self, request):
+    def extract_role(self, request):
         """
-        Set the current user ID and role in PostgreSQL session before processing the request.
+        Extract the user's role from the request.
+
+        Returns the role set by RoleManagementMiddleware, or 'user' as default.
+
+        Args:
+            request: The Django HttpRequest object
+
+        Returns:
+            str: The role name ('user', 'staff', or 'superuser')
+        """
+        # Get role from request (set by RoleManagementMiddleware)
+        return getattr(request, 'user_role', 'user')
+
+    def get_user_id(self, request):
+        """
+        Extract the user ID from the request.
+
+        Returns a valid UUID string. For unauthenticated users, returns
+        the zero UUID to avoid PostgreSQL casting errors.
+
+        Args:
+            request: The Django HttpRequest object
+
+        Returns:
+            str: The user ID as a UUID string
         """
         if request.user and request.user.is_authenticated:
-            user_id = str(request.user.id)
-
-            # Get role from request (set by RoleManagementMiddleware)
-            role = getattr(request, 'user_role', 'user')
-
-            # Set the session variables in PostgreSQL
-            with connection.cursor() as cursor:
-                # Use LOCAL (true parameter) to ensure settings only affect this transaction
-                cursor.execute(
-                    "SELECT set_config('app.current_user_id', %s, true)",
-                    [user_id]
-                )
-                cursor.execute(
-                    "SELECT set_config('app.current_user_role', %s, true)",
-                    [role]
-                )
-
-                logger.debug(f"RLS set: user_id={user_id}, role={role}")
-        else:
-            # For unauthenticated requests, clear the session variables
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT set_config('app.current_user_id', '', true)"
-                )
-                cursor.execute(
-                    "SELECT set_config('app.current_user_role', 'user', true)"
-                )
-
-        return None
-
-    def process_response(self, request, response):
-        """
-        Clear the session variables after request processing.
-        This is a safety measure to ensure session variables don't leak.
-        """
-        # The 'true' parameter in set_config makes it LOCAL (transaction-scoped)
-        # so it will be automatically cleared at transaction end,
-        # but we can explicitly clear it for safety
-        return response
+            return str(request.user.id)
+        # Return zero UUID for unauthenticated users instead of empty string
+        return '00000000-0000-0000-0000-000000000000'

@@ -58,7 +58,7 @@ MIDDLEWARE = [
     # JWT and RLS middlewares - must be after AuthenticationMiddleware and in this order
     'config.middleware.JWTClaimsMiddleware',      # 1. Parse JWT and add claims to request
     'config.middleware.RoleManagementMiddleware',  # 2. Determine role from claims + headers
-    'config.middleware.PostgresRLSMiddleware',     # 3. Set PostgreSQL session variables
+    'config.middleware.ProjectRLSMiddleware',      # 3. Switch PostgreSQL roles via django-postgres-rls package
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -134,7 +134,7 @@ STATIC_URL = 'static/'
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
-DEFAULT_AUTO_FIELD = 'django.db.models.UUIDField'
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Custom User Model
 AUTH_USER_MODEL = 'accounts.User'
