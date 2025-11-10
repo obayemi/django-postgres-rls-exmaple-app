@@ -665,16 +665,18 @@ drop_rls_policies(Document, verbosity=2)
 
 ## Testing
 
-The package includes a comprehensive test suite with 119 tests covering all functionality.
+The package includes a comprehensive test suite with **234 tests** covering all functionality:
+- **189 unit tests**: Fast, mocked tests with SQLite
+- **45 integration tests**: Real PostgreSQL database tests
 
-### Run Tests
+### Run Unit Tests
 
 ```bash
 # Install test dependencies
 pip install pytest pytest-django
 
-# Run all tests
-pytest django_postgres_rls/tests/ -v
+# Run unit tests only (fast, no PostgreSQL required)
+pytest django_postgres_rls/tests/ -v -m "not integration"
 
 # Run specific test modules
 pytest django_postgres_rls/tests/test_models.py -v
@@ -686,15 +688,51 @@ pytest django_postgres_rls/tests/test_middleware.py -v
 pytest --cov=django_postgres_rls --cov-report=html
 ```
 
+### Run Integration Tests
+
+Integration tests verify actual PostgreSQL RLS behavior with a real database.
+
+**Option 1: Using Docker (testcontainers)**
+
+```bash
+# Install integration test dependencies
+pip install pytest pytest-django testcontainers[postgres]
+
+# Run integration tests (automatically starts PostgreSQL in Docker)
+pytest django_postgres_rls/tests/ -v -m integration
+```
+
+**Option 2: Using Existing PostgreSQL**
+
+```bash
+# Set environment variables
+export USE_EXISTING_POSTGRES=1
+export POSTGRES_HOST=localhost
+export POSTGRES_PORT=5432
+export POSTGRES_USER=postgres
+export POSTGRES_PASSWORD=postgres
+export POSTGRES_DB=test_rls
+
+# Run integration tests
+pytest django_postgres_rls/tests/ -v -m integration
+```
+
+**Run All Tests**
+
+```bash
+# Run both unit and integration tests
+pytest django_postgres_rls/tests/ -v
+```
+
 ### Multi-Version Testing
 
-The package is tested against multiple Django versions to ensure compatibility:
+The package is tested against multiple Django and PostgreSQL versions:
 
 ```bash
 # Install tox
 pip install tox
 
-# Test all Django versions
+# Test all Django versions (unit tests)
 tox
 
 # Test specific versions
@@ -703,9 +741,18 @@ tox -e py312-django52  # Django 5.2 with Python 3.12
 ```
 
 **Supported Versions:**
-- Django 4.0, 4.1, 4.2 (LTS)
-- Django 5.0, 5.1, 5.2
-- Python 3.8+ (Python 3.10+ for Django 5.x)
+- **Django**: 4.0, 4.1, 4.2 (LTS), 5.0, 5.1, 5.2
+- **Python**: 3.8+ (Python 3.10+ for Django 5.x)
+- **PostgreSQL**: 12, 13, 14, 15, 16
+
+### Test Organization
+
+- **Unit Tests** (`test_*.py`): Fast tests with mocked database interactions
+- **Integration Tests** (`test_integration_*.py`): Tests with real PostgreSQL
+  - `test_integration_rls_enforcement.py`: RLS policy enforcement tests
+  - `test_integration_middleware.py`: Middleware with real database
+  - `test_integration_migrations.py`: Migration operations
+  - `test_integration_context_manager.py`: Context manager tests
 
 See `django_postgres_rls/tests/README.md` for detailed testing documentation.
 

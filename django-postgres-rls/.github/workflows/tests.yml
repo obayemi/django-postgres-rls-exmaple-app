@@ -65,6 +65,56 @@ jobs:
       run: |
         pytest django_postgres_rls/tests/ -v --tb=short
 
+  integration-tests:
+    name: Integration Tests (PostgreSQL ${{ matrix.postgres-version }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres-version: ['12', '13', '14', '15', '16']
+        python-version: ['3.12']
+        django-version: ['5.2']
+
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres-version }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test_rls
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install pytest pytest-django psycopg2-binary "Django>=5.2,<5.3"
+
+    - name: Run integration tests
+      env:
+        USE_EXISTING_POSTGRES: "1"
+        POSTGRES_HOST: localhost
+        POSTGRES_PORT: 5432
+        POSTGRES_USER: postgres
+        POSTGRES_PASSWORD: postgres
+        POSTGRES_DB: test_rls
+      run: |
+        pytest django_postgres_rls/tests/ -v -m integration --tb=short
+
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
