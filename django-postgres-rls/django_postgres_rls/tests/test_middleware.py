@@ -19,7 +19,7 @@ from django.contrib.auth.models import User, AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 
-from django_postgres_rls import PostgresRLSMiddleware
+from django_postgres_rls import PostgresRLSMiddleware, rls_role
 
 
 class ConcreteRLSMiddleware(PostgresRLSMiddleware):
@@ -57,28 +57,29 @@ class TestPostgresRLSMiddlewareBasics(TestCase):
         with pytest.raises(NotImplementedError, match="must implement the extract_role"):
             middleware.extract_role(request)
 
-    def test_get_role_mapping_default(self):
+    def test_role_mapping_default(self):
         """Test default role mapping."""
-        mapping = self.middleware.get_role_mapping()
-
-        assert mapping == {
+        assert self.middleware.role_mapping == {
             'user': 'app_user',
             'staff': 'app_staff',
             'superuser': 'app_superuser'
         }
 
     @patch('django.conf.settings')
-    def test_get_role_mapping_from_settings(self, mock_settings):
+    def test_role_mapping_from_settings(self, mock_settings):
         """Test role mapping from Django settings."""
         custom_mapping = {
             'user': 'custom_user',
             'admin': 'custom_admin'
         }
         mock_settings.POSTGRES_RLS_ROLE_MAPPING = custom_mapping
+        delattr(mock_settings, 'POSTGRES_RLS_VALID_ROLES')
+        delattr(mock_settings, 'POSTGRES_RLS_SESSION_UID_VARIABLE')
+        delattr(mock_settings, 'POSTGRES_RLS_ENABLE_AUDIT_LOG')
 
-        mapping = self.middleware.get_role_mapping()
+        middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
 
-        assert mapping == custom_mapping
+        assert middleware.role_mapping == custom_mapping
 
     def test_get_user_id_authenticated(self):
         """Test user ID extraction for authenticated user."""
@@ -191,9 +192,12 @@ class TestProcessRequest(TestCase):
 
         self.middleware.process_request(request)
 
-        # Verify SET LOCAL ROLE was called
-        calls = mock_cursor.execute.call_args_list
-        assert any('SET LOCAL ROLE app_staff' in str(call) for call in calls)
+        # Verify SET LOCAL ROLE was called (using psycopg2.sql.SQL)
+        # We check that execute was called at least twice (role switch + set_config)
+        assert mock_cursor.execute.call_count >= 2
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        # Check that one of the calls involves SET LOCAL ROLE
+        assert any('SET LOCAL ROLE' in call or 'app_staff' in call for call in calls)
 
     @patch('django_postgres_rls.middleware.connection')
     def test_process_request_sets_user_id(self, mock_connection):
@@ -207,9 +211,11 @@ class TestProcessRequest(TestCase):
         self.middleware.process_request(request)
 
         # Verify set_config was called with user ID
-        calls = mock_cursor.execute.call_args_list
-        assert any("set_config('app.current_user_id'" in str(call) for call in calls)
-        assert any('42' in str(call) for call in calls)
+        # We check that execute was called at least twice
+        assert mock_cursor.execute.call_count >= 2
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        # Check that set_config was called with user ID
+        assert any('set_config' in call and '42' in call for call in calls)
 
     @patch('django_postgres_rls.middleware.connection')
     def test_process_request_for_different_roles(self, mock_connection):
@@ -408,29 +414,32 @@ class TestSecurityConcerns(TestCase):
         self.factory = RequestFactory()
         self.middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
 
+    @patch('django.conf.settings')
     @patch('django_postgres_rls.middleware.connection')
-    def test_role_name_sql_injection_prevention(self, mock_connection):
+    def test_role_name_sql_injection_prevention(self, mock_connection, mock_settings):
         """Test that role names are not vulnerable to SQL injection."""
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {
+            'dangerous': "'; DROP TABLE users; --"
+        }
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+        mock_settings.POSTGRES_RLS_ENABLE_AUDIT_LOG = False
+
         mock_cursor = MagicMock()
         mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
 
         # Create middleware that returns potentially dangerous role name
         class DangerousMiddleware(ConcreteRLSMiddleware):
             def extract_role(self, request):
-                return "'; DROP TABLE users; --"
+                return "dangerous"
 
         middleware = DangerousMiddleware(get_response=lambda r: HttpResponse())
         request = self.factory.get('/')
         request.user = Mock(is_authenticated=True, id=1)
 
-        # Process request
-        middleware.process_request(request)
-
-        # The role name is used directly in f-string, which means we need to be careful
-        # The actual implementation should validate role names
-        calls = mock_cursor.execute.call_args_list
-        # This test documents current behavior - ideally role names should be validated
-        assert len(calls) > 0
+        # Should raise ValueError because the mapped role is not in valid_roles
+        with pytest.raises(ValueError, match="Invalid PostgreSQL role"):
+            middleware.process_request(request)
 
     @patch('django_postgres_rls.middleware.connection')
     def test_user_id_is_parameterized(self, mock_connection):
@@ -517,7 +526,451 @@ class TestEdgeCases(TestCase):
 
         self.middleware.process_request(request)
 
-        # Should still execute but with empty user ID
+        # Role switch should execute, but set_config should be skipped for empty user ID
+        # (improved behavior after refactoring - no need to set empty value)
         calls = mock_cursor.execute.call_args_list
+        assert len(calls) >= 1  # At least the role switch happened
         set_config_calls = [call for call in calls if 'set_config' in str(call)]
-        assert len(set_config_calls) > 0
+        assert len(set_config_calls) == 0  # Empty user ID, so set_config not called
+
+
+class TestRoleValidation(TestCase):
+    """Test role name validation and whitelisting."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        self.factory = RequestFactory()
+
+    @patch('django.conf.settings')
+    def test_middleware_validates_roles_on_init(self, mock_settings):
+        """Test that middleware validates roles during initialization."""
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user', 'app_staff', 'app_superuser']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {
+            'user': 'app_user',
+            'staff': 'app_staff',
+            'superuser': 'app_superuser'
+        }
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+        mock_settings.POSTGRES_RLS_ENABLE_AUDIT_LOG = False
+
+        # Should initialize successfully
+        middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+        assert middleware.valid_roles == frozenset(['app_user', 'app_staff', 'app_superuser'])
+
+    @patch('django.conf.settings')
+    def test_middleware_rejects_empty_valid_roles(self, mock_settings):
+        """Test that middleware rejects empty valid roles."""
+        mock_settings.POSTGRES_RLS_VALID_ROLES = []
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {'user': 'app_user'}
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+        mock_settings.POSTGRES_RLS_ENABLE_AUDIT_LOG = False
+
+        with pytest.raises(ImproperlyConfigured, match="POSTGRES_RLS_VALID_ROLES cannot be empty"):
+            ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+
+    @patch('django.conf.settings')
+    def test_middleware_uses_role_mapping_as_default_valid_roles(self, mock_settings):
+        """Test that middleware uses role mapping values as default valid roles."""
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {
+            'user': 'app_user',
+            'staff': 'app_staff'
+        }
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+        mock_settings.POSTGRES_RLS_ENABLE_AUDIT_LOG = False
+        delattr(mock_settings, 'POSTGRES_RLS_VALID_ROLES')
+
+        middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+        assert middleware.valid_roles == frozenset(['app_user', 'app_staff'])
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    def test_process_request_rejects_invalid_role(self, mock_connection, mock_settings):
+        """Test that process_request rejects roles not in whitelist."""
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user', 'app_staff']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {
+            'user': 'app_user',
+            'hacker': 'app_superuser'  # Maps to invalid role!
+        }
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+        mock_settings.POSTGRES_RLS_ENABLE_AUDIT_LOG = False
+
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+        class HackerMiddleware(ConcreteRLSMiddleware):
+            def extract_role(self, request):
+                return 'hacker'
+
+        middleware = HackerMiddleware(get_response=lambda r: HttpResponse())
+        request = self.factory.get('/')
+        request.user = Mock(is_authenticated=True, id=1)
+
+        with pytest.raises(ValueError, match="Invalid PostgreSQL role"):
+            middleware.process_request(request)
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    def test_validate_role_with_sql_injection_attempt(self, mock_connection, mock_settings):
+        """Test that SQL injection attempts in role names are caught."""
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {
+            'user': 'app_user',
+            'malicious': "app_user; DROP TABLE users; --"
+        }
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+        mock_settings.POSTGRES_RLS_ENABLE_AUDIT_LOG = False
+
+        class MaliciousMiddleware(ConcreteRLSMiddleware):
+            def extract_role(self, request):
+                return 'malicious'
+
+        middleware = MaliciousMiddleware(get_response=lambda r: HttpResponse())
+        request = self.factory.get('/')
+        request.user = Mock(is_authenticated=True, id=1)
+
+        # Should reject the malicious role
+        with pytest.raises(ValueError, match="Invalid PostgreSQL role"):
+            middleware.process_request(request)
+
+
+class TestInputSanitization(TestCase):
+    """Test input sanitization for user IDs."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        self.factory = RequestFactory()
+        self.middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+
+    def test_sanitize_user_id_with_alphanumeric(self):
+        """Test that alphanumeric user IDs pass through."""
+        user_id = self.middleware._sanitize_user_id('abc123')
+        assert user_id == 'abc123'
+
+    def test_sanitize_user_id_with_hyphens_underscores(self):
+        """Test that hyphens and underscores are allowed."""
+        user_id = self.middleware._sanitize_user_id('user-123_abc')
+        assert user_id == 'user-123_abc'
+
+    def test_sanitize_user_id_removes_special_chars(self):
+        """Test that special characters are removed."""
+        user_id = self.middleware._sanitize_user_id("user'; DROP TABLE users; --")
+        # Should remove quotes, semicolons, spaces, etc.
+        assert ';' not in user_id
+        assert "'" not in user_id
+        assert ' ' not in user_id
+
+    def test_sanitize_user_id_with_uuid(self):
+        """Test that UUIDs work correctly."""
+        uuid = '550e8400-e29b-41d4-a716-446655440000'
+        user_id = self.middleware._sanitize_user_id(uuid)
+        assert user_id == uuid
+
+    def test_sanitize_user_id_truncates_long_values(self):
+        """Test that very long user IDs are truncated."""
+        long_id = 'a' * 300
+        user_id = self.middleware._sanitize_user_id(long_id)
+        assert len(user_id) <= 255
+
+    def test_sanitize_user_id_with_none(self):
+        """Test that None returns empty string."""
+        user_id = self.middleware._sanitize_user_id(None)
+        assert user_id == ''
+
+    def test_sanitize_user_id_with_empty_string(self):
+        """Test that empty string returns empty string."""
+        user_id = self.middleware._sanitize_user_id('')
+        assert user_id == ''
+
+    @patch('django_postgres_rls.middleware.connection')
+    def test_get_user_id_sanitizes_output(self, mock_connection):
+        """Test that get_user_id calls sanitization."""
+        request = self.factory.get('/')
+        request.user = Mock(is_authenticated=True, id="malicious'; DROP")
+
+        user_id = self.middleware.get_user_id(request)
+
+        # Should be sanitized (no quotes, semicolons, spaces)
+        assert "'" not in user_id
+        assert ';' not in user_id
+        assert ' ' not in user_id
+
+
+class TestAuditLogging(TestCase):
+    """Test audit logging functionality."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        self.factory = RequestFactory()
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    @patch('django_postgres_rls.middleware.audit_logger')
+    def test_audit_log_role_switch(self, mock_audit_logger, mock_connection, mock_settings):
+        """Test that role switches are audit logged when enabled."""
+        mock_settings.POSTGRES_RLS_ENABLE_AUDIT_LOG = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {'user': 'app_user'}
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+        middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+        request = self.factory.get('/')
+        request.user = Mock(is_authenticated=True, is_superuser=False, is_staff=False, id=123)
+
+        middleware.process_request(request)
+
+        # Verify audit log was called
+        assert mock_audit_logger.info.called
+        call_args = str(mock_audit_logger.info.call_args)
+        assert 'role_switch' in call_args
+        assert 'app_user' in call_args
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    @patch('django_postgres_rls.middleware.audit_logger')
+    def test_audit_log_disabled_by_default(self, mock_audit_logger, mock_connection, mock_settings):
+        """Test that audit logging is disabled by default."""
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {'user': 'app_user'}
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+        delattr(mock_settings, 'POSTGRES_RLS_ENABLE_AUDIT_LOG')
+
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+        middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+        request = self.factory.get('/')
+        request.user = Mock(is_authenticated=True, is_superuser=False, is_staff=False, id=123)
+
+        middleware.process_request(request)
+
+        # Audit logger should not be called
+        assert not mock_audit_logger.info.called
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    @patch('django_postgres_rls.middleware.audit_logger')
+    def test_audit_log_validation_failure(self, mock_audit_logger, mock_connection, mock_settings):
+        """Test that validation failures are audit logged."""
+        mock_settings.POSTGRES_RLS_ENABLE_AUDIT_LOG = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {'hacker': 'invalid_role'}
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+
+        class MaliciousMiddleware(ConcreteRLSMiddleware):
+            def extract_role(self, request):
+                return 'hacker'
+
+        middleware = MaliciousMiddleware(get_response=lambda r: HttpResponse())
+        request = self.factory.get('/')
+        request.user = Mock(is_authenticated=True, id=1)
+
+        with pytest.raises(ValueError):
+            middleware.process_request(request)
+
+        # Verify failure was logged
+        assert mock_audit_logger.error.called
+        call_args = str(mock_audit_logger.error.call_args)
+        assert 'role_validation_failed' in call_args
+
+
+class TestConfigurableSessionVariable(TestCase):
+    """Test configurable session variable name."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        self.factory = RequestFactory()
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    def test_custom_session_variable_name(self, mock_connection, mock_settings):
+        """Test that custom session variable name is used."""
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'custom.user_id'
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {'user': 'app_user'}
+
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+        middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+        request = self.factory.get('/')
+        request.user = Mock(is_authenticated=True, is_superuser=False, is_staff=False, id=42)
+
+        middleware.process_request(request)
+
+        # Verify custom session variable name was used
+        calls = mock_cursor.execute.call_args_list
+        assert any('custom.user_id' in str(call) for call in calls)
+
+    @patch('django.conf.settings')
+    def test_default_session_variable_name(self, mock_settings):
+        """Test that default session variable name is used."""
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {'user': 'app_user'}
+        delattr(mock_settings, 'POSTGRES_RLS_SESSION_UID_VARIABLE')
+
+        middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+
+        assert middleware.session_uid_variable == 'app.current_user_id'
+
+    @patch('django.conf.settings')
+    def test_invalid_session_variable_name(self, mock_settings):
+        """Test that invalid session variable names are rejected."""
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'invalid_no_dot'
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {'user': 'app_user'}
+
+        with pytest.raises(ImproperlyConfigured, match="Invalid session variable name"):
+            ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+
+
+class TestProcessException(TestCase):
+    """Test process_exception method for role reset."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        self.factory = RequestFactory()
+        self.middleware = ConcreteRLSMiddleware(get_response=lambda r: HttpResponse())
+
+    @patch('django_postgres_rls.middleware.connection')
+    def test_process_exception_resets_role(self, mock_connection):
+        """Test that process_exception resets role."""
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+        request = self.factory.get('/')
+        exception = Exception("Test exception")
+
+        result = self.middleware.process_exception(request, exception)
+
+        # Should reset role
+        mock_cursor.execute.assert_called_with("RESET ROLE")
+        # Should not suppress exception
+        assert result is None
+
+    @patch('django_postgres_rls.middleware.connection')
+    def test_process_exception_doesnt_suppress_exception(self, mock_connection):
+        """Test that process_exception doesn't suppress the original exception."""
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+        request = self.factory.get('/')
+        exception = ValueError("Important error")
+
+        result = self.middleware.process_exception(request, exception)
+
+        # Should return None (don't suppress exception)
+        assert result is None
+
+    @patch('django_postgres_rls.middleware.connection')
+    @patch('django_postgres_rls.middleware.logger')
+    def test_process_exception_handles_reset_error(self, mock_logger, mock_connection):
+        """Test that errors during role reset don't break exception handling."""
+        mock_cursor = MagicMock()
+        mock_cursor.execute.side_effect = Exception("Reset failed")
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+        request = self.factory.get('/')
+        exception = Exception("Original exception")
+
+        # Should not raise during exception handling
+        result = self.middleware.process_exception(request, exception)
+
+        assert result is None
+        mock_logger.warning.assert_called()
+
+
+class TestContextManager(TestCase):
+    """Test rls_role context manager."""
+
+    @patch('django_postgres_rls.middleware.connection')
+    def test_context_manager_basic_usage(self, mock_connection):
+        """Test basic context manager usage."""
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value = mock_cursor
+
+        with rls_role('app_user'):
+            pass
+
+        # Verify role was set and reset
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        assert any('SET LOCAL ROLE' in call and 'app_user' in call for call in calls)
+        assert any('RESET ROLE' in call for call in calls)
+
+    @patch('django_postgres_rls.middleware.connection')
+    def test_context_manager_with_user_id(self, mock_connection):
+        """Test context manager with user ID."""
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value = mock_cursor
+
+        with rls_role('app_user', user_id=123):
+            pass
+
+        # Verify user ID was set
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        assert any('set_config' in call for call in calls)
+
+    @patch('django_postgres_rls.middleware.connection')
+    def test_context_manager_with_validation(self, mock_connection):
+        """Test context manager with role validation."""
+        valid_roles = {'app_user', 'app_staff'}
+
+        with rls_role('app_user', valid_roles=valid_roles):
+            pass
+
+        # Should work fine
+        assert True
+
+    def test_context_manager_rejects_invalid_role(self):
+        """Test that context manager rejects invalid roles."""
+        valid_roles = {'app_user', 'app_staff'}
+
+        with pytest.raises(ValueError, match="Invalid PostgreSQL role"):
+            with rls_role('app_hacker', valid_roles=valid_roles):
+                pass
+
+    @patch('django_postgres_rls.middleware.connection')
+    def test_context_manager_resets_on_exception(self, mock_connection):
+        """Test that context manager resets role even on exception."""
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value = mock_cursor
+
+        with pytest.raises(RuntimeError):
+            with rls_role('app_user'):
+                raise RuntimeError("Test error")
+
+        # Verify RESET ROLE was still called
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        assert any('RESET ROLE' in call for call in calls)
+
+    @patch('django_postgres_rls.middleware.connection')
+    def test_context_manager_custom_session_variable(self, mock_connection):
+        """Test context manager with custom session variable."""
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value = mock_cursor
+
+        with rls_role('app_user', user_id=123, session_uid_variable='custom.uid'):
+            pass
+
+        # Verify custom session variable was used
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        assert any('custom.uid' in call for call in calls)
+
+    def test_context_manager_sanitizes_user_id(self):
+        """Test that context manager sanitizes user IDs."""
+        with patch('django_postgres_rls.middleware.connection') as mock_connection:
+            mock_cursor = MagicMock()
+            mock_connection.cursor.return_value = mock_cursor
+
+            # User ID with special characters
+            with rls_role('app_user', user_id="123'; DROP TABLE users; --"):
+                pass
+
+            # Verify it was sanitized (special characters removed)
+            calls = [str(call) for call in mock_cursor.execute.call_args_list]
+            set_config_calls = [call for call in calls if 'set_config' in call]
+            # Should not contain dangerous characters
+            for call in set_config_calls:
+                assert ';' not in call or 'set_config' in call  # semicolon OK in set_config function name

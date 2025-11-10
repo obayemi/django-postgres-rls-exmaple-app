@@ -137,31 +137,6 @@ def auto_apply_rls_policies(sender, app_config, verbosity, **kwargs):
         )
 
 
-class RLSAutoApplyConfig:
-    """
-    Configuration class for automatic RLS policy application.
-
-    This can be used in Django settings to configure how RLS policies are
-    automatically applied.
-
-    Example:
-        # settings.py
-        DJANGO_POSTGRES_RLS = {
-            'AUTO_APPLY': True,  # Enable automatic policy application
-            'VERBOSITY': 2,       # Verbosity level
-            'APPS': ['myapp'],    # Only apply to specific apps
-        }
-    """
-
-    def __init__(self):
-        from django.conf import settings
-
-        config = getattr(settings, 'DJANGO_POSTGRES_RLS', {})
-        self.auto_apply = config.get('AUTO_APPLY', True)
-        self.verbosity = config.get('VERBOSITY', 1)
-        self.apps = config.get('APPS', None)  # None means all apps
-
-
 def setup_rls_for_app(app_label: str, verbosity: int = 1) -> None:
     """
     Manually apply RLS policies for all models in a Django app.

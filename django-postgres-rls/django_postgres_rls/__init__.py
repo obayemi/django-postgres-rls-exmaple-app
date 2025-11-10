@@ -58,11 +58,15 @@ def __getattr__(name):
     elif name == "setup_rls_for_model":
         from .signals import setup_rls_for_model
         return setup_rls_for_model
+    elif name == "rls_role":
+        from .middleware import rls_role
+        return rls_role
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     # Middleware
     "PostgresRLSMiddleware",
+    "rls_role",
     # Models
     "RLSModel",
     "RlsPolicy",

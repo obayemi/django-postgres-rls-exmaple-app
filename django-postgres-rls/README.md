@@ -12,6 +12,12 @@ A Django middleware package for implementing PostgreSQL Row-Level Security using
 - **Customizable**: Override `extract_role()` to implement your own role extraction logic
 - **Session Variables**: Sets user ID in PostgreSQL session for use in RLS policies
 - **Django Integration**: Works seamlessly with Django's authentication system
+- **Security Features**:
+  - Role validation with whitelist to prevent SQL injection
+  - Input sanitization for user IDs
+  - Audit logging for compliance and security monitoring
+  - Process exception handling to prevent role leakage
+- **Explicit Role Switching**: Context manager for programmatic role switching in views and commands
 
 ## Installation
 
@@ -312,7 +318,140 @@ class MyRLSMiddleware(PostgresRLSMiddleware):
         pass
 ```
 
+### Security Configuration
+
+#### Role Validation (Whitelist)
+
+For security, define a whitelist of valid PostgreSQL roles. The middleware will reject any role not in this list:
+
+```python
+# settings.py
+POSTGRES_RLS_VALID_ROLES = frozenset([
+    'app_user',
+    'app_staff',
+    'app_superuser',
+])
+```
+
+If not specified, roles from `POSTGRES_RLS_ROLE_MAPPING` are used as the whitelist. This prevents SQL injection and unauthorized role usage.
+
+#### Audit Logging
+
+Enable audit logging to track all role switches:
+
+```python
+# settings.py
+POSTGRES_RLS_ENABLE_AUDIT_LOG = True
+
+# Configure logging
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'file': {
+            'class': 'logging.FileHandler',
+            'filename': 'rls_audit.log',
+        },
+    },
+    'loggers': {
+        'django_postgres_rls.audit': {
+            'handlers': ['file'],
+            'level': 'INFO',
+        },
+    },
+}
+```
+
+Audit logs include:
+- Role switches (success/failure)
+- Role resets
+- User ID, request path, method, IP address
+- Timestamp and any errors
+
+#### Custom Session Variable Name
+
+Customize the session variable name used to store the user ID:
+
+```python
+# settings.py
+POSTGRES_RLS_SESSION_UID_VARIABLE = 'myapp.user_id'  # Default: 'app.current_user_id'
+```
+
+Then update your RLS policies to reference the new variable:
+
+```python
+RlsPolicy(
+    to='app_user',
+    using="owner_id = current_setting('myapp.user_id')::int"
+)
+```
+
 ## Advanced Usage
+
+### Explicit Role Switching with Context Manager
+
+Use the `rls_role` context manager for explicit role switching in views, management commands, or other code:
+
+```python
+from django_postgres_rls import rls_role
+
+def my_view(request):
+    # Temporarily switch to a specific role
+    with rls_role('app_user', user_id=request.user.id):
+        # All queries in this block execute as app_user
+        documents = Document.objects.all()  # RLS applied
+
+    # Role automatically reset after block
+
+def batch_process():
+    # Process data as different users
+    for user_id in user_ids:
+        with rls_role('app_user', user_id=user_id):
+            # Process this user's data
+            process_user_data(user_id)
+```
+
+Advanced context manager options:
+
+```python
+# With role validation
+valid_roles = {'app_user', 'app_staff'}
+with rls_role('app_user', user_id=123, valid_roles=valid_roles):
+    Document.objects.all()
+
+# Custom session variable
+with rls_role('app_user', user_id=123, session_uid_variable='myapp.uid'):
+    Document.objects.all()
+
+# In management commands
+from django.core.management.base import BaseCommand
+from django_postgres_rls import rls_role
+
+class Command(BaseCommand):
+    def handle(self, *args, **options):
+        with rls_role('app_staff'):
+            # Run with staff privileges
+            self.process_data()
+```
+
+### Architecture: Shared Core Logic
+
+The middleware and context manager share the same underlying implementation through module-level functions, ensuring consistency and eliminating code duplication:
+
+**Shared Functions:**
+- `_execute_set_role()` - Core SQL execution for role switching
+- `_execute_reset_role()` - Core SQL execution for role reset
+- `_validate_role_name()` - Role validation against whitelist
+- `_sanitize_user_id()` - User ID sanitization
+
+**Benefits:**
+- **DRY Principle**: Single source of truth for security-critical operations
+- **Consistency**: Identical behavior in middleware and context manager
+- **Maintainability**: Bug fixes in one place apply everywhere
+- **Security**: All SQL uses `psycopg2.sql.SQL` with proper identifier quoting
+- **Performance**: Optimized to skip unnecessary operations (e.g., empty user IDs)
+
+Both the middleware's `process_request()` and the `rls_role()` context manager delegate to these shared functions, guaranteeing identical role switching behavior across all code paths.
 
 ### Role Switching
 

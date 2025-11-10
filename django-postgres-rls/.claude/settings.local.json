@@ -12,7 +12,10 @@
       "Bash(uv run python:*)",
       "Bash(python -m pytest:*)",
       "Bash(uv add:*)",
-      "Bash(uv run tox:*)"
+      "Bash(uv run tox:*)",
+      "Bash(jj diff:*)",
+      "Bash(jj log:*)",
+      "Bash(jj describe:*)"
     ],
     "deny": [],
     "ask": []
