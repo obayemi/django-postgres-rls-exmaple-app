@@ -6,6 +6,9 @@ A Django middleware package for implementing PostgreSQL Row-Level Security using
 
 - **Automatic Role Switching**: Uses PostgreSQL `SET ROLE` to switch between roles based on user permissions
 - **Transaction-Scoped**: Role changes are scoped to the current transaction
+- **Declarative Policy Definition**: Define RLS policies in your Django models using the `RLSModel` mixin
+- **Migration Generation**: Automatically generate migration code for RLS policies
+- **Auto-Apply on Migrate**: Optionally apply RLS policies automatically after migrations
 - **Customizable**: Override `extract_role()` to implement your own role extraction logic
 - **Session Variables**: Sets user ID in PostgreSQL session for use in RLS policies
 - **Django Integration**: Works seamlessly with Django's authentication system
@@ -96,38 +99,170 @@ MIDDLEWARE = [
 ]
 ```
 
-### 4. Create RLS Policies
+### 4. Define RLS Policies in Your Models
 
-Create PostgreSQL RLS policies that use the roles:
+Use the `RLSModel` mixin to define RLS policies declaratively:
 
-```sql
--- Enable RLS on your table
-ALTER TABLE my_table ENABLE ROW LEVEL SECURITY;
-ALTER TABLE my_table FORCE ROW LEVEL SECURITY;
+```python
+# myapp/models.py
+from django.db import models
+from django.db.models import Q, F
+from django_postgres_rls import RLSModel, RlsPolicy, PolicyCommand, PolicyMode
 
--- Create policies for each role
-CREATE POLICY my_table_user_select ON my_table
-    FOR SELECT
-    TO app_user
-    USING (user_id = get_current_user_id());
 
-CREATE POLICY my_table_staff_all ON my_table
-    TO app_staff
-    USING (true);
+class Document(RLSModel, models.Model):
+    title = models.CharField(max_length=200)
+    owner_id = models.IntegerField()
+    is_public = models.BooleanField(default=False)
 
-CREATE POLICY my_table_superuser_all ON my_table
-    TO app_superuser
-    USING (true);
+    class Meta:
+        rls_policies = [
+            # Users can see public documents or their own documents
+            RlsPolicy(
+                to='app_user',
+                for_=PolicyCommand.SELECT,
+                using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
+            ),
+            # Users can only insert documents with themselves as owner
+            RlsPolicy(
+                to='app_user',
+                for_=PolicyCommand.INSERT,
+                using='true',
+                with_check="owner_id = current_setting('app.current_user_id')::int"
+            ),
+            # Staff can see all documents
+            RlsPolicy(
+                to='app_staff',
+                for_=PolicyCommand.ALL,
+                using='true'
+            ),
+        ]
+```
 
--- Helper function to get current user ID from session
-CREATE FUNCTION get_current_user_id() RETURNS UUID AS $$
-BEGIN
-    RETURN COALESCE(
-        current_setting('app.current_user_id', true)::uuid,
-        '00000000-0000-0000-0000-000000000000'::uuid
-    );
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+### 5. Apply Policies via Migrations or Auto-Apply
+
+You have two options for applying RLS policies:
+
+**Option A: Generate Migration Code**
+
+```python
+# Generate migration operations
+from django_postgres_rls import generate_rls_migration_operations
+from myapp.models import Document
+
+class Migration(migrations.Migration):
+    dependencies = [
+        ('myapp', '0001_initial'),
+    ]
+
+    operations = [
+        *generate_rls_migration_operations(Document),
+    ]
+```
+
+**Option B: Auto-Apply on Post-Migrate**
+
+Register your models for automatic policy application:
+
+```python
+# myapp/models.py
+from django_postgres_rls import RLSModel, register_rls_model
+
+@register_rls_model
+class Document(RLSModel, models.Model):
+    # ... model fields ...
+
+    class Meta:
+        rls_policies = [...]
+```
+
+Then ensure the signal handler is loaded by importing it in your app's `apps.py`:
+
+```python
+# myapp/apps.py
+from django.apps import AppConfig
+
+
+class MyAppConfig(AppConfig):
+    default_auto_field = 'django.db.models.BigAutoField'
+    name = 'myapp'
+
+    def ready(self):
+        # Import to register signal handlers
+        from django_postgres_rls import signals  # noqa
+```
+
+## RLS Policy Configuration
+
+### RlsPolicy Dataclass
+
+The `RlsPolicy` dataclass defines a PostgreSQL RLS policy with the following parameters:
+
+- **`using`**: (Required) USING clause expression
+  - Can be a Django `Q` object or raw SQL string
+  - Defines which rows are visible/accessible
+
+- **`to`**: (Optional) PostgreSQL role name
+  - Defaults to `PUBLIC` if not specified
+  - Example: `'app_user'`, `'app_staff'`
+
+- **`for_`**: (Optional) Policy command
+  - Defaults to `PolicyCommand.ALL`
+  - Options: `ALL`, `SELECT`, `INSERT`, `UPDATE`, `DELETE`
+
+- **`mode`**: (Optional) Policy mode
+  - Options: `PolicyMode.RESTRICTIVE`, `PolicyMode.PERMISSIVE`
+  - RESTRICTIVE: Row must pass ALL restrictive policies (AND logic)
+  - PERMISSIVE: Row must pass AT LEAST ONE permissive policy (OR logic)
+
+- **`with_check`**: (Optional) WITH CHECK clause expression
+  - Can be a Django `Q` object or raw SQL string
+  - Defines which rows can be inserted/updated
+  - If not specified, `using` expression is used
+
+### Policy Examples
+
+```python
+from django_postgres_rls import RlsPolicy, PolicyCommand, PolicyMode
+from django.db.models import Q, F
+
+# Simple owner-based policy
+RlsPolicy(
+    to='app_user',
+    for_=PolicyCommand.SELECT,
+    using="owner_id = current_setting('app.current_user_id')::int"
+)
+
+# Using Django Q objects
+RlsPolicy(
+    to='app_user',
+    for_=PolicyCommand.SELECT,
+    using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
+)
+
+# Different USING and WITH CHECK
+RlsPolicy(
+    to='app_user',
+    for_=PolicyCommand.UPDATE,
+    using=Q(owner_id=F('current_user_id')),  # Can only update own rows
+    with_check=Q(owner_id=F('current_user_id')) & Q(status='draft')  # Can only set to draft
+)
+
+# Restrictive policy (must pass)
+RlsPolicy(
+    to='app_user',
+    for_=PolicyCommand.SELECT,
+    using=Q(is_active=True),
+    mode=PolicyMode.RESTRICTIVE  # Must be active
+)
+
+# Permissive policy (OR alternative)
+RlsPolicy(
+    to='app_user',
+    for_=PolicyCommand.SELECT,
+    using=Q(owner_id=F('current_user_id')),
+    mode=PolicyMode.PERMISSIVE  # OR can be owner
+)
 ```
 
 ## Configuration
@@ -212,12 +347,27 @@ class MyRLSMiddleware(PostgresRLSMiddleware):
         return 'user'
 ```
 
-### Django Migration Example
+### Policy Management
 
-Here's a Django migration that sets up RLS:
+#### Generating Migration Code
+
+You can generate migration code as a string for quick copy-paste:
+
+```python
+from django_postgres_rls import generate_rls_migration_code
+from myapp.models import Document
+
+# Print migration code
+print(generate_rls_migration_code(Document))
+```
+
+#### Using Custom Migration Operations
+
+Use the provided migration operation classes:
 
 ```python
 from django.db import migrations
+from django_postgres_rls import EnableRLSOperation, CreateRLSPoliciesOperation
 
 
 class Migration(migrations.Migration):
@@ -226,44 +376,42 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunSQL(
-            sql="""
-            -- Create roles if they don't exist
-            DO $$
-            BEGIN
-                IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user') THEN
-                    CREATE ROLE app_user;
-                END IF;
-            END $$;
-
-            -- Grant to current user
-            GRANT app_user TO CURRENT_USER;
-
-            -- Enable RLS
-            ALTER TABLE myapp_mymodel ENABLE ROW LEVEL SECURITY;
-            ALTER TABLE myapp_mymodel FORCE ROW LEVEL SECURITY;
-
-            -- Create helper function
-            CREATE FUNCTION get_current_user_id() RETURNS UUID AS $$
-            BEGIN
-                RETURN current_setting('app.current_user_id', true)::uuid;
-            END;
-            $$ LANGUAGE plpgsql SECURITY DEFINER;
-
-            -- Create policies
-            CREATE POLICY mymodel_user_select ON myapp_mymodel
-                FOR SELECT
-                TO app_user
-                USING (user_id = get_current_user_id());
-            """,
-            reverse_sql="""
-            DROP POLICY mymodel_user_select ON myapp_mymodel;
-            DROP FUNCTION get_current_user_id();
-            ALTER TABLE myapp_mymodel DISABLE ROW LEVEL SECURITY;
-            DROP ROLE IF EXISTS app_user;
-            """
+        EnableRLSOperation(
+            model_name='Document',
+            app_label='myapp',
+            force=True,
+        ),
+        CreateRLSPoliciesOperation(
+            model_name='Document',
+            app_label='myapp',
         ),
     ]
+```
+
+#### Manual Policy Application
+
+Apply policies programmatically in management commands or scripts:
+
+```python
+from django_postgres_rls import apply_rls_policies, setup_rls_for_app
+from myapp.models import Document
+
+# Apply policies for a specific model
+apply_rls_policies(Document, verbosity=2)
+
+# Apply policies for all models in an app
+setup_rls_for_app('myapp', verbosity=2)
+```
+
+#### Drop RLS Policies
+
+Remove RLS policies from a model:
+
+```python
+from django_postgres_rls import drop_rls_policies
+from myapp.models import Document
+
+drop_rls_policies(Document, verbosity=2)
 ```
 
 ## How It Works
@@ -274,6 +422,99 @@ class Migration(migrations.Migration):
 4. **Session Variable**: Sets `app.current_user_id` session variable with the user's ID
 5. **Policy Enforcement**: PostgreSQL applies RLS policies assigned to the active role
 6. **Role Reset**: After the response, the middleware executes `RESET ROLE` to restore the default role
+
+## Testing
+
+The package includes a comprehensive test suite with 119 tests covering all functionality.
+
+### Run Tests
+
+```bash
+# Install test dependencies
+pip install pytest pytest-django
+
+# Run all tests
+pytest django_postgres_rls/tests/ -v
+
+# Run specific test modules
+pytest django_postgres_rls/tests/test_models.py -v
+pytest django_postgres_rls/tests/test_management.py -v
+pytest django_postgres_rls/tests/test_signals.py -v
+pytest django_postgres_rls/tests/test_middleware.py -v
+
+# With coverage
+pytest --cov=django_postgres_rls --cov-report=html
+```
+
+### Multi-Version Testing
+
+The package is tested against multiple Django versions to ensure compatibility:
+
+```bash
+# Install tox
+pip install tox
+
+# Test all Django versions
+tox
+
+# Test specific versions
+tox -e py312-django42  # Django 4.2 with Python 3.12
+tox -e py312-django52  # Django 5.2 with Python 3.12
+```
+
+**Supported Versions:**
+- Django 4.0, 4.1, 4.2 (LTS)
+- Django 5.0, 5.1, 5.2
+- Python 3.8+ (Python 3.10+ for Django 5.x)
+
+See `django_postgres_rls/tests/README.md` for detailed testing documentation.
+
+## Architecture
+
+### How It Works
+
+The library provides three main components:
+
+1. **PostgresRLSMiddleware**: Automatically switches PostgreSQL roles based on user permissions
+   - Executes `SET LOCAL ROLE` to switch to the appropriate role
+   - Sets session variables (e.g., `app.current_user_id`) for use in policies
+   - Resets role after each request with `RESET ROLE`
+
+2. **RLSModel**: Abstract model mixin for declarative RLS policy definition
+   - Define policies as class attributes using `rls_policies`
+   - Convert Django Q objects to SQL automatically
+   - Generate CREATE POLICY statements for migrations
+
+3. **Management Utilities**: Tools for applying and managing RLS policies
+   - `generate_rls_migration_operations()` - Generate migration operations
+   - `apply_rls_policies()` - Apply policies programmatically
+   - `@register_rls_model` - Auto-apply policies on migrate signal
+
+### Request Flow
+
+```
+1. Request arrives → Django Authentication
+2. Middleware extracts role from user
+3. Maps role to PostgreSQL role (e.g., 'user' → 'app_user')
+4. Executes: SET LOCAL ROLE app_user
+5. Sets: app.current_user_id = '123'
+6. View/ORM queries execute with RLS enforced
+7. Response generated
+8. Middleware executes: RESET ROLE
+9. Response returned
+```
+
+### Policy SQL Generation
+
+Django Q objects are automatically converted to PostgreSQL SQL:
+
+```python
+# Django Q object
+Q(is_public=True) | Q(owner_id=F('current_user_id'))
+
+# Generated SQL
+(is_public = true OR owner_id = current_user_id)
+```
 
 ## Requirements
 
@@ -289,6 +530,13 @@ MIT License - see LICENSE file for details
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
+
+For development:
+1. Fork the repository
+2. Install development dependencies: `pip install -e ".[dev]"`
+3. Run tests: `pytest`
+4. Ensure all tests pass before submitting PR
+5. Add tests for new functionality
 
 ## Credits
 

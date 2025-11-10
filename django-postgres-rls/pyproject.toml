@@ -12,6 +12,7 @@ keywords = ["django", "postgresql", "rls", "row-level-security", "middleware"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Framework :: Django",
+    "Framework :: Django :: 3.2",
     "Framework :: Django :: 4.0",
     "Framework :: Django :: 5.0",
     "Intended Audience :: Developers",
@@ -24,12 +25,14 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Database",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 
 dependencies = [
-    "django>=4.0",
+    "django>=3.2,<6.0",
     "psycopg2-binary>=2.9",
 ]
 
@@ -37,6 +40,8 @@ dependencies = [
 dev = [
     "pytest>=7.0",
     "pytest-django>=4.0",
+    "pytest-cov>=4.0",
+    "tox>=4.0",
     "black>=23.0",
     "ruff>=0.1.0",
 ]
@@ -53,3 +58,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["django_postgres_rls"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4.2",
+    "pytest-django>=4.11.1",
+    "tox>=4.32.0",
+]
