@@ -50,11 +50,17 @@ class TestPostgresRLSMiddlewareBasics(TestCase):
 
     def test_extract_role_not_implemented(self):
         """Test that base middleware raises NotImplementedError for extract_role."""
+        from django.core.exceptions import ImproperlyConfigured
+
         middleware = PostgresRLSMiddleware(get_response=lambda r: HttpResponse())
         request = self.factory.get('/')
-        request.user = Mock()
+        # Mock user without get_postgres_role method
+        request.user = Mock(is_authenticated=True)
+        # Ensure get_postgres_role is not in Mock's methods
+        if hasattr(request.user, 'get_postgres_role'):
+            delattr(request.user, 'get_postgres_role')
 
-        with pytest.raises(NotImplementedError, match="must implement the extract_role"):
+        with pytest.raises(NotImplementedError, match="RlsUser mixin"):
             middleware.extract_role(request)
 
     def test_role_mapping_default(self):
@@ -985,3 +991,196 @@ class TestContextManager(TestCase):
             # Should not contain dangerous characters
             for call in set_config_calls:
                 assert ';' not in call or 'set_config' in call  # semicolon OK in set_config function name
+
+
+class TestRlsUserMixin(TestCase):
+    """Test RlsUser mixin functionality."""
+
+    def setUp(self):
+        """Set up test fixtures."""
+        self.factory = RequestFactory()
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    def test_middleware_uses_user_get_postgres_role(self, mock_connection, mock_settings):
+        """Test that middleware calls user.get_postgres_role() when available."""
+        from django_postgres_rls import RlsUser
+
+        # Create a user class with RlsUser mixin
+        class TestUser(RlsUser):
+            is_authenticated = True
+            id = 123
+
+            def get_postgres_role(self):
+                return 'app_custom_role'
+
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_custom_role']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {}
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+        mock_connection.in_atomic_block = True
+
+        # Use base middleware directly (no subclass!)
+        from django_postgres_rls import PostgresRLSMiddleware
+        middleware = PostgresRLSMiddleware(get_response=lambda r: HttpResponse())
+
+        request = self.factory.get('/')
+        request.user = TestUser()
+
+        middleware.process_request(request)
+
+        # Verify app_custom_role was used
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        assert any('app_custom_role' in call for call in calls)
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    def test_middleware_without_mixin_raises_error(self, mock_connection, mock_settings):
+        """Test that middleware raises error when user doesn't have get_postgres_role."""
+        from django.core.exceptions import ImproperlyConfigured
+
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {'user': 'app_user'}
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+
+        mock_connection.in_atomic_block = True
+
+        # Use base middleware directly
+        from django_postgres_rls import PostgresRLSMiddleware
+        middleware = PostgresRLSMiddleware(get_response=lambda r: HttpResponse())
+
+        request = self.factory.get('/')
+        # User without get_postgres_role method
+        request.user = Mock(is_authenticated=True, id=123)
+        # Remove get_postgres_role if Mock added it
+        if hasattr(request.user, 'get_postgres_role'):
+            delattr(request.user, 'get_postgres_role')
+
+        # Should raise ImproperlyConfigured with helpful message
+        with pytest.raises(ImproperlyConfigured) as exc_info:
+            middleware.process_request(request)
+
+        error_message = str(exc_info.value)
+        assert 'RlsUser mixin' in error_message
+        assert 'get_postgres_role()' in error_message
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    def test_middleware_with_unauthenticated_user(self, mock_connection, mock_settings):
+        """Test that middleware handles unauthenticated users gracefully."""
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {'user': 'app_user'}
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+
+        mock_connection.in_atomic_block = True
+
+        # Use base middleware directly
+        from django_postgres_rls import PostgresRLSMiddleware
+        middleware = PostgresRLSMiddleware(get_response=lambda r: HttpResponse())
+
+        request = self.factory.get('/')
+        request.user = Mock(is_authenticated=False)
+
+        # Should not raise error
+        result = middleware.process_request(request)
+        assert result is None
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    def test_rls_user_with_dynamic_role(self, mock_connection, mock_settings):
+        """Test RlsUser with dynamic role based on user attributes."""
+        from django_postgres_rls import RlsUser
+
+        class TestUser(RlsUser):
+            def __init__(self, is_premium=False):
+                self.is_authenticated = True
+                self.is_premium = is_premium
+                self.id = 123
+
+            def get_postgres_role(self):
+                return 'app_premium_user' if self.is_premium else 'app_user'
+
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user', 'app_premium_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {}
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+        mock_connection.in_atomic_block = True
+
+        from django_postgres_rls import PostgresRLSMiddleware
+        middleware = PostgresRLSMiddleware(get_response=lambda r: HttpResponse())
+
+        # Test with premium user
+        request = self.factory.get('/')
+        request.user = TestUser(is_premium=True)
+        middleware.process_request(request)
+
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        assert any('app_premium_user' in call for call in calls)
+
+        # Reset mock
+        mock_cursor.reset_mock()
+
+        # Test with regular user
+        request.user = TestUser(is_premium=False)
+        middleware.process_request(request)
+
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        assert any('app_user' in call for call in calls)
+
+    def test_rls_user_not_implemented_error(self):
+        """Test that RlsUser raises NotImplementedError if get_postgres_role not overridden."""
+        from django_postgres_rls import RlsUser
+
+        # User that doesn't override get_postgres_role
+        class IncompleteUser(RlsUser):
+            pass
+
+        user = IncompleteUser()
+
+        with pytest.raises(NotImplementedError) as exc_info:
+            user.get_postgres_role()
+
+        error_message = str(exc_info.value)
+        assert 'IncompleteUser' in error_message
+        assert 'get_postgres_role()' in error_message
+
+    @patch('django.conf.settings')
+    @patch('django_postgres_rls.middleware.connection')
+    def test_rls_user_returning_none(self, mock_connection, mock_settings):
+        """Test RlsUser that returns None (no role switching)."""
+        from django_postgres_rls import RlsUser
+
+        class TestUser(RlsUser):
+            is_authenticated = True
+            id = 123
+
+            def get_postgres_role(self):
+                # Return None to skip role switching
+                return None
+
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_settings.POSTGRES_RLS_ROLE_MAPPING = {}
+        mock_settings.POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'
+
+        mock_cursor = MagicMock()
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+        mock_connection.in_atomic_block = True
+
+        from django_postgres_rls import PostgresRLSMiddleware
+        middleware = PostgresRLSMiddleware(get_response=lambda r: HttpResponse())
+
+        request = self.factory.get('/')
+        request.user = TestUser()
+
+        result = middleware.process_request(request)
+
+        # Should not raise error and should not switch role
+        assert result is None
+        # No SET ROLE should have been called
+        calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        set_role_calls = [call for call in calls if 'SET' in call and 'ROLE' in call]
+        assert len(set_role_calls) == 0

@@ -189,6 +189,48 @@ MIDDLEWARE = [
 - `POSTGRES_RLS_VALID_ROLES` is **required** for security - it prevents SQL injection by whitelisting valid roles
 - The middleware must come **after** `AuthenticationMiddleware` in the `MIDDLEWARE` list
 
+### Alternative: RlsUser Mixin (Not Recommended)
+
+**Note**: This approach is less flexible than creating a middleware subclass. The recommended approach (shown above) keeps role logic in middleware, separate from your User model.
+
+If you prefer, you can add the `RlsUser` mixin to your User model instead of creating a middleware subclass:
+
+```python
+# myapp/models.py
+from django.contrib.auth.models import AbstractUser
+from django_postgres_rls import RlsUser
+
+class User(RlsUser, AbstractUser):
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, null=True)
+
+    def get_postgres_role(self):
+        """Return PostgreSQL role name directly (not application role)."""
+        if self.is_superuser:
+            return 'app_superuser'  # Note: PostgreSQL role name
+        elif self.is_staff:
+            return 'app_staff'
+        elif self.organization and self.organization.is_premium:
+            return 'app_premium_user'
+        return 'app_user'
+```
+
+Then use the base middleware directly in settings:
+
+```python
+MIDDLEWARE = [
+    ...
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'django_postgres_rls.PostgresRLSMiddleware',  # No subclass needed!
+    ...
+]
+```
+
+**Why middleware override is recommended:**
+- Keeps User model focused on user data, not authorization logic
+- Easier to test role logic independently
+- More flexible - can use request context (headers, cookies, etc.) for role determination
+- Better separation of concerns
+
 ### 4. Define RLS Policies in Your Models
 
 Use the `RLSModel` mixin to define RLS policies declaratively:

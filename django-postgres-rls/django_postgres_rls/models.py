@@ -1,7 +1,7 @@
 """
 Django PostgreSQL Row-Level Security (RLS) Models and Policy Configuration.
 
-This module provides a model mixin and dataclass for defining RLS policies
+This module provides model mixins and dataclasses for defining RLS policies
 declaratively in Django model Meta classes.
 """
 
@@ -9,6 +9,58 @@ from dataclasses import dataclass
 from typing import Optional, Union, List
 from django.db import models
 from django.db.models import Q
+
+
+class RlsUser:
+    """
+    Mixin for User models to define their PostgreSQL role.
+
+    When this mixin is added to a User model and the `get_postgres_role()` method
+    is implemented, the PostgresRLSMiddleware will automatically call this method
+    to determine the user's PostgreSQL role, eliminating the need to override
+    `extract_role()` in the middleware.
+
+    Example:
+        from django.contrib.auth.models import AbstractUser
+        from django_postgres_rls import RlsUser
+
+        class User(RlsUser, AbstractUser):
+            organization = models.ForeignKey(Organization, on_delete=models.CASCADE)
+
+            def get_postgres_role(self):
+                '''Return the PostgreSQL role for this user.'''
+                if self.is_superuser:
+                    return 'app_superuser'
+                elif self.is_staff:
+                    return 'app_staff'
+                elif self.organization.is_premium:
+                    return 'app_premium_user'
+                return 'app_user'
+    """
+
+    def get_postgres_role(self) -> Optional[str]:
+        """
+        Return the PostgreSQL role for this user.
+
+        This method should be overridden in your User model to return the
+        appropriate PostgreSQL role name based on user attributes.
+
+        Returns:
+            PostgreSQL role name (e.g., 'app_user', 'app_staff', 'app_superuser'),
+            or None if no role should be set.
+
+        Example:
+            def get_postgres_role(self):
+                if self.is_superuser:
+                    return 'app_superuser'
+                elif self.is_staff:
+                    return 'app_staff'
+                return 'app_user'
+        """
+        raise NotImplementedError(
+            f"{self.__class__.__name__} must implement get_postgres_role() method "
+            "to return the PostgreSQL role for this user."
+        )
 
 
 # Constants for policy commands

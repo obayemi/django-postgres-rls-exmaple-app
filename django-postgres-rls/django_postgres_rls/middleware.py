@@ -250,18 +250,11 @@ class PostgresRLSMiddleware(MiddlewareMixin):
     4. Sets the user ID in a session variable for policy filtering
     5. Resets the role after request processing
 
-    Subclasses must implement the extract_role() method to define how to
-    extract the user's role from the request object.
-
-    Example usage:
+    Usage Option 1 (Recommended): Create a middleware subclass and override extract_role()
         class MyRLSMiddleware(PostgresRLSMiddleware):
             def extract_role(self, request):
                 if not request.user or not request.user.is_authenticated:
-                    return 'user'
-
-                # Check for role switching header
-                if hasattr(request, 'user_role'):
-                    return request.user_role
+                    return None
 
                 # Default role based on user attributes
                 if request.user.is_superuser:
@@ -269,6 +262,30 @@ class PostgresRLSMiddleware(MiddlewareMixin):
                 elif request.user.is_staff:
                     return 'staff'
                 return 'user'
+
+    Alternative Option: Add RlsUser mixin to your User model
+        Note: This approach is less flexible than middleware override since the role logic
+        is tied to the User model. However, it can be useful for simple use cases.
+
+        from django.contrib.auth.models import AbstractUser
+        from django_postgres_rls import RlsUser
+
+        class User(RlsUser, AbstractUser):
+            def get_postgres_role(self):
+                # Returns PostgreSQL role directly (not application role)
+                if self.is_superuser:
+                    return 'app_superuser'  # Note: PostgreSQL role, not 'superuser'
+                elif self.is_staff:
+                    return 'app_staff'
+                return 'app_user'
+
+        # In settings.py - use base middleware
+        MIDDLEWARE = [
+            ...
+            'django.contrib.auth.middleware.AuthenticationMiddleware',
+            'django_postgres_rls.PostgresRLSMiddleware',  # No subclass needed
+            ...
+        ]
 
     Configuration:
         POSTGRES_RLS_ROLE_MAPPING (optional): Dict mapping role names to PostgreSQL roles
@@ -465,22 +482,57 @@ class PostgresRLSMiddleware(MiddlewareMixin):
         """
         Extract the user's role from the request.
 
-        This method must be implemented by subclasses to define how the role
-        is determined from the request object.
+        Recommended: Override this method in a middleware subclass (see class docstring).
+
+        Alternative: If the user model has a `get_postgres_role()` method (from the
+        RlsUser mixin), it will be called automatically. However, this approach is less
+        flexible and ties authorization logic to the User model.
 
         Args:
             request: The Django HttpRequest object
 
         Returns:
-            str: The role name (e.g., 'user', 'staff', 'superuser')
+            str: The role name (e.g., 'user', 'staff', 'superuser'), or None if no role
 
         Raises:
-            NotImplementedError: This method must be overridden by subclasses
+            NotImplementedError: If user doesn't have get_postgres_role() and method not overridden
+
+        Example (Recommended) - Middleware override:
+            class MyRLSMiddleware(PostgresRLSMiddleware):
+                def extract_role(self, request):
+                    if not request.user or not request.user.is_authenticated:
+                        return None
+                    return 'superuser' if request.user.is_superuser else 'user'
+
+        Example (Alternative) - RlsUser mixin:
+            from django_postgres_rls import RlsUser
+
+            class User(RlsUser, AbstractUser):
+                def get_postgres_role(self):
+                    return 'app_superuser' if self.is_superuser else 'app_user'
         """
+        # Check if user exists and is authenticated
+        if not hasattr(request, 'user') or not request.user or not request.user.is_authenticated:
+            return None
+
+        # Check if user has get_postgres_role method (from RlsUser mixin)
+        if hasattr(request.user, 'get_postgres_role') and callable(request.user.get_postgres_role):
+            return request.user.get_postgres_role()
+
+        # If no get_postgres_role method, require subclass to override extract_role
         raise NotImplementedError(
-            "Subclasses of PostgresRLSMiddleware must implement the extract_role() method. "
-            "This method should return a role string (e.g., 'user', 'staff', 'superuser') "
-            "based on the request object."
+            "Either:\n"
+            "1. Add the RlsUser mixin to your User model and implement get_postgres_role(), or\n"
+            "2. Override extract_role() in your PostgresRLSMiddleware subclass.\n\n"
+            "Example 1 (RlsUser mixin):\n"
+            "    from django_postgres_rls import RlsUser\n"
+            "    class User(RlsUser, AbstractUser):\n"
+            "        def get_postgres_role(self):\n"
+            "            return 'app_superuser' if self.is_superuser else 'app_user'\n\n"
+            "Example 2 (Override extract_role):\n"
+            "    class MyRLSMiddleware(PostgresRLSMiddleware):\n"
+            "        def extract_role(self, request):\n"
+            "            return 'app_superuser' if request.user.is_superuser else 'app_user'"
         )
 
     def _validate_role(self, pg_role):
@@ -626,8 +678,29 @@ class PostgresRLSMiddleware(MiddlewareMixin):
                 f"Error details: {e}"
             )
 
-        # Map to PostgreSQL role
-        pg_role = self.role_mapping.get(role, 'app_user')  # Default to app_user
+        # If no role extracted, skip role switching
+        if not role:
+            return None
+
+        # Check if role came from RlsUser mixin (returns PostgreSQL role directly)
+        # vs middleware subclass extract_role override (returns app role that needs mapping)
+        # We check if get_postgres_role is actually defined (not just from Mock.__getattr__)
+        user_has_get_postgres_role = False
+        if hasattr(request, 'user') and request.user:
+            # Check if get_postgres_role is actually defined on the user class or instance
+            # (not just available via Mock's __getattr__)
+            user_class = type(request.user)
+            user_has_get_postgres_role = (
+                'get_postgres_role' in dir(user_class) or
+                ('get_postgres_role' in request.user.__dict__ if hasattr(request.user, '__dict__') else False)
+            )
+
+        if user_has_get_postgres_role:
+            # Role came from RlsUser.get_postgres_role() - it's already a PostgreSQL role name
+            pg_role = role
+        else:
+            # Role came from middleware subclass - map it to PostgreSQL role
+            pg_role = self.role_mapping.get(role, 'app_user')  # Default to app_user
 
         # Validate the role is in whitelist
         try:

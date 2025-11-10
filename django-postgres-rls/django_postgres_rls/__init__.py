@@ -16,6 +16,9 @@ def __getattr__(name):
     elif name == "RLSModel":
         from .models import RLSModel
         return RLSModel
+    elif name == "RlsUser":
+        from .models import RlsUser
+        return RlsUser
     elif name == "RlsPolicy":
         from .models import RlsPolicy
         return RlsPolicy
@@ -69,6 +72,7 @@ __all__ = [
     "rls_role",
     # Models
     "RLSModel",
+    "RlsUser",
     "RlsPolicy",
     "PolicyCommand",
     "PolicyMode",
