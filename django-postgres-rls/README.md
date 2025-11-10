@@ -12,6 +12,7 @@ A Django middleware package for implementing PostgreSQL Row-Level Security using
 - **Customizable**: Override `extract_role()` to implement your own role extraction logic
 - **Session Variables**: Sets user ID in PostgreSQL session for use in RLS policies
 - **Django Integration**: Works seamlessly with Django's authentication system
+- **Configuration Validation**: Django system checks automatically validate your RLS configuration at startup
 - **Security Features**:
   - Role validation with whitelist to prevent SQL injection
   - Input sanitization for user IDs
@@ -90,6 +91,27 @@ Add your middleware to `MIDDLEWARE` in your Django settings, **after** authentic
 
 ```python
 # settings.py
+
+# IMPORTANT: Enable ATOMIC_REQUESTS for proper RLS operation
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': 'your_db',
+        'USER': 'your_db_user',
+        'PASSWORD': 'your_password',
+        'HOST': 'localhost',
+        'PORT': '5432',
+        'ATOMIC_REQUESTS': True,  # REQUIRED for RLS security
+    }
+}
+
+# Configure valid PostgreSQL roles (required for security)
+POSTGRES_RLS_VALID_ROLES = frozenset([
+    'app_user',
+    'app_staff',
+    'app_superuser',
+])
+
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -104,6 +126,11 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 ```
+
+**Important Configuration Notes:**
+- `ATOMIC_REQUESTS = True` is **required** to ensure role changes are transaction-scoped
+- `POSTGRES_RLS_VALID_ROLES` is **required** for security - it prevents SQL injection by whitelisting valid roles
+- The middleware must come **after** `AuthenticationMiddleware` in the `MIDDLEWARE` list
 
 ### 4. Define RLS Policies in Your Models
 
@@ -197,6 +224,23 @@ class MyAppConfig(AppConfig):
         # Import to register signal handlers
         from django_postgres_rls import signals  # noqa
 ```
+
+### 6. Validate Your Configuration
+
+Run Django's system checks to ensure everything is configured correctly:
+
+```bash
+python manage.py check
+```
+
+This will validate:
+- PostgreSQL database backend is configured
+- `ATOMIC_REQUESTS = True` is set
+- Middleware ordering is correct
+- Valid roles are properly configured
+- And more...
+
+If there are any configuration issues, you'll get clear error messages with hints on how to fix them.
 
 ## RLS Policy Configuration
 
@@ -385,6 +429,63 @@ RlsPolicy(
     using="owner_id = current_setting('myapp.user_id')::int"
 )
 ```
+
+### Configuration Validation with Django System Checks
+
+The library includes comprehensive Django system checks that automatically validate your configuration when you run:
+
+```bash
+python manage.py check
+```
+
+#### What Gets Checked
+
+**Security Checks (Errors)**:
+- ✅ PostgreSQL database backend is configured
+- ✅ `ATOMIC_REQUESTS = True` is set (critical for preventing role leakage)
+- ✅ Middleware ordering is correct (RLS middleware after AuthenticationMiddleware)
+- ✅ `POSTGRES_RLS_VALID_ROLES` is configured and valid
+- ✅ `POSTGRES_RLS_ROLE_MAPPING` contains only whitelisted roles
+
+**Warnings**:
+- ⚠️ AuthenticationMiddleware is missing
+- ⚠️ Invalid PostgreSQL role name formats detected
+
+**Info Messages**:
+- ℹ️ Session variable naming suggestions
+- ℹ️ Persistent connection pooling compatibility notes
+- ℹ️ Multiple database configuration detected
+
+#### Example Output
+
+With proper configuration:
+```bash
+$ python manage.py check
+System check identified no issues (0 silenced).
+```
+
+With configuration issues:
+```bash
+$ python manage.py check
+System check identified some issues:
+
+ERRORS:
+postgres_rls.E003: PostgreSQL RLS requires ATOMIC_REQUESTS=True
+    HINT: Set ATOMIC_REQUESTS=True in DATABASES["default"]. Without transactions,
+          SET LOCAL ROLE becomes SET ROLE and persists across requests, causing
+          serious security issues.
+
+postgres_rls.E005: POSTGRES_RLS_VALID_ROLES not configured
+    HINT: Define POSTGRES_RLS_VALID_ROLES in settings.py as a set or frozenset
+          of valid PostgreSQL role names.
+```
+
+#### Benefits
+
+- **Early Detection**: Catch configuration errors during development, not in production
+- **Security Enforcement**: Ensures critical security settings are properly configured
+- **Clear Guidance**: Actionable error messages with specific hints for resolution
+- **Automatic Validation**: Runs during Django startup, migrations, and deployments
 
 ## Advanced Usage
 

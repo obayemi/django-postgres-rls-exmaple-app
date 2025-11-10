@@ -15,7 +15,8 @@
       "Bash(uv run tox:*)",
       "Bash(jj diff:*)",
       "Bash(jj log:*)",
-      "Bash(jj describe:*)"
+      "Bash(jj describe:*)",
+      "Bash(jj status:*)"
     ],
     "deny": [],
     "ask": []

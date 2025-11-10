@@ -17,6 +17,7 @@ class DjangoPostgresRLSConfig(AppConfig):
         """
         Called when the app is ready.
 
-        Currently no initialization needed.
+        Imports system checks to register them with Django.
         """
-        pass
+        # Import checks to register them
+        from . import checks  # noqa: F401
