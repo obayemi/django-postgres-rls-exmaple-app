@@ -543,3 +543,340 @@ class TestIntegration(TestCase):
 
         # Should call apply for both models
         assert mock_apply.call_count == 2
+
+
+class TestAutoCreateRLSRoles(TestCase):
+    """Test auto_create_rls_roles signal handler for automatic role creation."""
+
+    def tearDown(self):
+        """Clean up the processed flag after each test."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+        if hasattr(auto_create_rls_roles, '_processed'):
+            delattr(auto_create_rls_roles, '_processed')
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    def test_auto_create_roles_enabled_by_default(self, mock_settings, mock_connection):
+        """Test that role auto-creation is enabled by default."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user', 'app_staff']
+        mock_connection.vendor = 'postgresql'
+
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = Mock(return_value=mock_cursor)
+        mock_cursor.__exit__ = Mock(return_value=False)
+        mock_cursor.fetchall.return_value = []  # No existing roles
+        mock_connection.cursor.return_value = mock_cursor
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Call handler - should use default True for POSTGRES_RLS_AUTO_CREATE_ROLES
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=1
+        )
+
+        # Should have queried for existing roles
+        assert mock_cursor.execute.called
+        # Should have attempted to create roles
+        assert mock_cursor.execute.call_count >= 3  # Query + 2 roles created
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    def test_auto_create_roles_can_be_disabled(self, mock_settings, mock_connection):
+        """Test that role auto-creation can be explicitly disabled."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks - explicitly disable
+        mock_settings.POSTGRES_RLS_AUTO_CREATE_ROLES = False
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_connection.vendor = 'postgresql'
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Call handler
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=1
+        )
+
+        # Should not attempt to create roles
+        mock_connection.cursor.assert_not_called()
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    def test_auto_create_roles_creates_missing_roles(self, mock_settings, mock_connection):
+        """Test that missing roles are created."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks
+        mock_settings.POSTGRES_RLS_AUTO_CREATE_ROLES = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user', 'app_staff']
+        mock_connection.vendor = 'postgresql'
+
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = Mock(return_value=mock_cursor)
+        mock_cursor.__exit__ = Mock(return_value=False)
+        mock_cursor.fetchall.return_value = []  # No existing roles
+        mock_connection.cursor.return_value = mock_cursor
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Call handler
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=2
+        )
+
+        # Verify SQL commands executed
+        execute_calls = [str(call) for call in mock_cursor.execute.call_args_list]
+
+        # Should query existing roles
+        assert any('pg_roles' in str(call) for call in execute_calls)
+
+        # Should create both roles
+        assert any('app_user' in str(call) for call in execute_calls)
+        assert any('app_staff' in str(call) for call in execute_calls)
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    def test_auto_create_roles_skips_existing_roles(self, mock_settings, mock_connection):
+        """Test that existing roles are not recreated."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks
+        mock_settings.POSTGRES_RLS_AUTO_CREATE_ROLES = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user', 'app_staff']
+        mock_connection.vendor = 'postgresql'
+
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = Mock(return_value=mock_cursor)
+        mock_cursor.__exit__ = Mock(return_value=False)
+        # app_user already exists
+        mock_cursor.fetchall.return_value = [('app_user',)]
+        mock_connection.cursor.return_value = mock_cursor
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Call handler
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=2
+        )
+
+        # Verify SQL commands
+        execute_calls = [str(call) for call in mock_cursor.execute.call_args_list]
+
+        # Should create app_staff but not app_user
+        assert any('app_staff' in str(call) for call in execute_calls)
+        # app_user should only appear in the query, not in CREATE statements
+        create_calls = [call for call in execute_calls if 'CREATE ROLE' in str(call)]
+        assert not any('app_user' in str(call) for call in create_calls)
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    def test_auto_create_roles_skips_non_postgresql(self, mock_settings, mock_connection):
+        """Test that role creation is skipped for non-PostgreSQL databases."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks - not PostgreSQL
+        mock_settings.POSTGRES_RLS_AUTO_CREATE_ROLES = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_connection.vendor = 'sqlite'  # Not PostgreSQL
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Call handler
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=1
+        )
+
+        # Should not attempt to create roles
+        mock_connection.cursor.assert_not_called()
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    def test_auto_create_roles_handles_no_config(self, mock_settings, mock_connection):
+        """Test behavior when POSTGRES_RLS_VALID_ROLES is not configured."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks - no valid roles configured
+        mock_settings.POSTGRES_RLS_AUTO_CREATE_ROLES = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = None
+        mock_connection.vendor = 'postgresql'
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Call handler
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=1
+        )
+
+        # Should not attempt to create roles
+        mock_connection.cursor.assert_not_called()
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    @patch('django_postgres_rls.signals.logger')
+    def test_auto_create_roles_handles_creation_errors(self, mock_logger, mock_settings, mock_connection):
+        """Test that role creation errors are handled gracefully."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks
+        mock_settings.POSTGRES_RLS_AUTO_CREATE_ROLES = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_connection.vendor = 'postgresql'
+
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = Mock(return_value=mock_cursor)
+        mock_cursor.__exit__ = Mock(return_value=False)
+        mock_cursor.fetchall.return_value = []
+        # Simulate permission error when creating role
+        mock_cursor.execute.side_effect = [
+            None,  # First call (SELECT from pg_roles) succeeds
+            Exception("permission denied to create role")  # Second call fails
+        ]
+        mock_connection.cursor.return_value = mock_cursor
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Call handler - should not raise exception
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=1
+        )
+
+        # Should log warning about failed creation
+        assert mock_logger.warning.called
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    def test_auto_create_roles_only_runs_once(self, mock_settings, mock_connection):
+        """Test that role creation only runs once per migrate command."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks
+        mock_settings.POSTGRES_RLS_AUTO_CREATE_ROLES = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_connection.vendor = 'postgresql'
+
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = Mock(return_value=mock_cursor)
+        mock_cursor.__exit__ = Mock(return_value=False)
+        mock_cursor.fetchall.return_value = []
+        mock_connection.cursor.return_value = mock_cursor
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Call handler twice (simulating multiple apps)
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=1
+        )
+
+        call_count_first = mock_cursor.execute.call_count
+
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=1
+        )
+
+        # Should not execute again
+        assert mock_cursor.execute.call_count == call_count_first
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    def test_auto_create_roles_grants_to_current_user(self, mock_settings, mock_connection):
+        """Test that created roles are granted to the current database user."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks
+        mock_settings.POSTGRES_RLS_AUTO_CREATE_ROLES = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user']
+        mock_connection.vendor = 'postgresql'
+
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = Mock(return_value=mock_cursor)
+        mock_cursor.__exit__ = Mock(return_value=False)
+        mock_cursor.fetchall.return_value = []  # No existing roles
+        mock_connection.cursor.return_value = mock_cursor
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Call handler
+        auto_create_rls_roles(
+            sender=None,
+            app_config=mock_app_config,
+            verbosity=1
+        )
+
+        # Verify GRANT command was executed
+        execute_calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        assert any('GRANT' in str(call) and 'CURRENT_USER' in str(call) for call in execute_calls)
+
+    def test_cleanup_flag_after_post_migrate(self):
+        """Test that the processed flag is cleaned up after migrations."""
+        from django_postgres_rls.signals import auto_create_rls_roles, cleanup_auto_create_flag
+
+        # Set the flag
+        auto_create_rls_roles._processed = True
+        assert hasattr(auto_create_rls_roles, '_processed')
+
+        # Call cleanup
+        cleanup_auto_create_flag(sender=None)
+
+        # Flag should be removed
+        assert not hasattr(auto_create_rls_roles, '_processed')
+
+    @patch('django_postgres_rls.signals.connection')
+    @patch('django_postgres_rls.signals.settings')
+    def test_auto_create_roles_verbosity_output(self, mock_settings, mock_connection):
+        """Test logging output at different verbosity levels."""
+        from django_postgres_rls.signals import auto_create_rls_roles
+
+        # Setup mocks
+        mock_settings.POSTGRES_RLS_AUTO_CREATE_ROLES = True
+        mock_settings.POSTGRES_RLS_VALID_ROLES = ['app_user', 'app_staff']
+        mock_connection.vendor = 'postgresql'
+
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = Mock(return_value=mock_cursor)
+        mock_cursor.__exit__ = Mock(return_value=False)
+        mock_cursor.fetchall.return_value = [('app_user',)]  # One existing role
+        mock_connection.cursor.return_value = mock_cursor
+
+        mock_app_config = Mock(spec=AppConfig)
+        mock_app_config.label = 'test_app'
+
+        # Test with high verbosity
+        with patch('django_postgres_rls.signals.logger') as mock_logger:
+            auto_create_rls_roles(
+                sender=None,
+                app_config=mock_app_config,
+                verbosity=2
+            )
+
+            # Should log detailed information at verbosity >= 2
+            assert mock_logger.info.called

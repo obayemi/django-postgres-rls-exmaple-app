@@ -8,12 +8,16 @@ sets session variables for RLS policy enforcement.
 import logging
 import re
 from contextlib import contextmanager
-from django.db import connection
+from django.db import connection, transaction
 from django.utils.deprecation import MiddlewareMixin
 from django.core.exceptions import ImproperlyConfigured
 
 logger = logging.getLogger(__name__)
 audit_logger = logging.getLogger('django_postgres_rls.audit')
+
+# Cache for PostgreSQL role validation
+_pg_roles_cache = None
+_pg_roles_cache_checked = False
 
 
 def _execute_set_role(cursor, pg_role, user_id=None, session_uid_variable='app.current_user_id'):
@@ -135,6 +139,102 @@ def _sanitize_user_id(user_id):
     return user_id_str
 
 
+def _get_postgresql_roles():
+    """
+    Query PostgreSQL to get list of available roles.
+
+    Note: Django system checks already ensure we're using PostgreSQL,
+    so no need to verify the database engine here.
+
+    Returns:
+        frozenset: Set of role names available in PostgreSQL, or None if validation is skipped
+
+    Raises:
+        Exception: If database query fails
+    """
+    global _pg_roles_cache, _pg_roles_cache_checked
+
+    # Return cached result if available
+    if _pg_roles_cache_checked:
+        return _pg_roles_cache
+
+    # Check if user explicitly disabled validation
+    from django.conf import settings
+    skip_validation = getattr(settings, 'POSTGRES_RLS_SKIP_ROLE_VALIDATION', False)
+    if skip_validation:
+        logger.info("Role validation explicitly disabled via POSTGRES_RLS_SKIP_ROLE_VALIDATION")
+        _pg_roles_cache = None
+        _pg_roles_cache_checked = True
+        return None
+
+    # Perform validation (system checks already verified PostgreSQL)
+    try:
+        with connection.cursor() as cursor:
+            # Query pg_roles to get all available roles
+            cursor.execute(
+                "SELECT rolname FROM pg_roles WHERE rolcanlogin = false OR rolcanlogin = true"
+            )
+            roles = frozenset(row[0] for row in cursor.fetchall())
+            _pg_roles_cache = roles
+            _pg_roles_cache_checked = True
+            logger.debug(f"Loaded {len(roles)} PostgreSQL roles from database")
+            return roles
+    except Exception as e:
+        # Query failed - this is a real PostgreSQL error
+        logger.error(f"Failed to query PostgreSQL roles: {e}")
+        _pg_roles_cache_checked = True
+        _pg_roles_cache = None
+        raise
+
+
+def _validate_roles_exist_in_postgres(configured_roles):
+    """
+    Validate that configured roles exist in PostgreSQL database.
+
+    Args:
+        configured_roles: Set of role names to validate
+
+    Returns:
+        tuple: (valid_roles, missing_roles) or (configured_roles, set()) if validation skipped
+
+    Raises:
+        ImproperlyConfigured: If validation fails or roles are missing
+    """
+    try:
+        pg_roles = _get_postgresql_roles()
+    except Exception as e:
+        raise ImproperlyConfigured(
+            f"Failed to validate PostgreSQL roles: {e}\n"
+            f"Hint: Ensure the database connection is properly configured and PostgreSQL is accessible.\n"
+            f"Database settings: {connection.settings_dict.get('NAME', 'unknown')}"
+        )
+
+    # Skip validation if in test mode or roles couldn't be fetched
+    if pg_roles is None:
+        logger.info("Skipping PostgreSQL role validation (test mode or unavailable)")
+        return configured_roles, set()
+
+    missing_roles = configured_roles - pg_roles
+
+    if missing_roles:
+        missing_list = ', '.join(sorted(missing_roles))
+        available_list = ', '.join(sorted(pg_roles)) if pg_roles else 'none'
+
+        raise ImproperlyConfigured(
+            f"PostgreSQL RLS Configuration Error: The following roles do not exist in PostgreSQL:\n"
+            f"  Missing roles: {missing_list}\n\n"
+            f"Available PostgreSQL roles: {available_list}\n\n"
+            f"To fix this issue, create the missing roles in PostgreSQL:\n"
+            f"  psql -d your_database -c \"CREATE ROLE {next(iter(missing_roles))} NOLOGIN;\"\n\n"
+            f"Or update your Django settings to use existing roles:\n"
+            f"  POSTGRES_RLS_VALID_ROLES = frozenset({list(pg_roles & configured_roles)})\n\n"
+            f"For more information, see: https://www.postgresql.org/docs/current/sql-createrole.html"
+        )
+
+    valid_roles = configured_roles & pg_roles
+    return valid_roles, missing_roles
+
+
 class PostgresRLSMiddleware(MiddlewareMixin):
     """
     Middleware that switches PostgreSQL roles and sets session variables
@@ -183,6 +283,17 @@ class PostgresRLSMiddleware(MiddlewareMixin):
 
         POSTGRES_RLS_ENABLE_AUDIT_LOG (optional): Enable audit logging of role switches
             Default: False
+
+        POSTGRES_RLS_SKIP_ROLE_VALIDATION (optional): Skip PostgreSQL role validation at startup
+            Default: False
+            Set to True to disable automatic verification that roles exist in PostgreSQL.
+
+            Use cases:
+            - CI/CD pipelines where roles are created after Django starts
+            - External role management systems (e.g., Terraform, Ansible)
+            - Deliberately avoiding the startup query for performance reasons
+
+            Warning: Disabling validation may cause runtime errors if roles don't exist.
     """
 
     def __init__(self, get_response):
@@ -198,6 +309,7 @@ class PostgresRLSMiddleware(MiddlewareMixin):
         super().__init__(get_response)
         self._load_configuration()
         self._validate_configuration()
+        self._roles_validated = False  # Lazy validation on first request
 
     def _load_configuration(self):
         """Load configuration from Django settings."""
@@ -242,24 +354,112 @@ class PostgresRLSMiddleware(MiddlewareMixin):
         """
         if not self.valid_roles:
             raise ImproperlyConfigured(
-                "POSTGRES_RLS_VALID_ROLES cannot be empty. "
-                "Define valid PostgreSQL roles in settings."
+                "PostgreSQL RLS Configuration Error: POSTGRES_RLS_VALID_ROLES cannot be empty.\n\n"
+                "Please define valid PostgreSQL roles in your Django settings:\n\n"
+                "Example configuration:\n"
+                "  POSTGRES_RLS_VALID_ROLES = frozenset(['app_user', 'app_staff', 'app_superuser'])\n\n"
+                "Or let the middleware infer from role mapping:\n"
+                "  POSTGRES_RLS_ROLE_MAPPING = {\n"
+                "      'user': 'app_user',\n"
+                "      'staff': 'app_staff',\n"
+                "      'superuser': 'app_superuser',\n"
+                "  }\n\n"
+                "For security, only whitelisted roles can be used for role switching."
             )
 
         # Validate that all role names are non-empty strings
         for role in self.valid_roles:
             if not role or not isinstance(role, str):
                 raise ImproperlyConfigured(
-                    f"Invalid role in POSTGRES_RLS_VALID_ROLES: {role!r}. "
-                    f"All roles must be non-empty strings."
+                    f"PostgreSQL RLS Configuration Error: Invalid role in POSTGRES_RLS_VALID_ROLES: {role!r}\n\n"
+                    f"All roles must be non-empty strings.\n\n"
+                    f"Current valid roles: {self.valid_roles}\n\n"
+                    f"Please update your settings to only include valid role name strings:\n"
+                    f"  POSTGRES_RLS_VALID_ROLES = frozenset(['app_user', 'app_staff'])"
                 )
 
         # Validate session variable name format (schema.variable)
         if not self.session_uid_variable or '.' not in self.session_uid_variable:
             raise ImproperlyConfigured(
-                f"Invalid session variable name: '{self.session_uid_variable}'. "
-                f"Must be in format 'schema.variable' (e.g., 'app.current_user_id')"
+                f"PostgreSQL RLS Configuration Error: Invalid session variable name: '{self.session_uid_variable}'\n\n"
+                f"Session variable must be in format 'schema.variable' (e.g., 'app.current_user_id')\n\n"
+                f"Example configuration:\n"
+                f"  POSTGRES_RLS_SESSION_UID_VARIABLE = 'app.current_user_id'\n\n"
+                f"The schema prefix prevents conflicts with other PostgreSQL extensions."
             )
+
+    def _validate_roles_in_database(self):
+        """
+        Validate that configured roles exist in PostgreSQL database.
+
+        This is called lazily on first request to avoid connection issues during startup.
+
+        Raises:
+            ImproperlyConfigured: If roles don't exist in PostgreSQL
+        """
+        if self._roles_validated:
+            return
+
+        logger.info(f"Validating {len(self.valid_roles)} PostgreSQL roles exist in database...")
+
+        try:
+            _validate_roles_exist_in_postgres(self.valid_roles)
+            self._roles_validated = True
+            logger.info("PostgreSQL RLS roles validated successfully")
+        except ImproperlyConfigured:
+            # Re-raise with additional context
+            raise
+        except Exception as e:
+            raise ImproperlyConfigured(
+                f"PostgreSQL RLS Startup Error: Failed to validate roles in database: {e}\n\n"
+                f"This usually indicates a database connection problem.\n\n"
+                f"Troubleshooting steps:\n"
+                f"1. Verify PostgreSQL is running and accessible\n"
+                f"2. Check database credentials in settings.DATABASES\n"
+                f"3. Ensure the database exists and migrations have been applied\n"
+                f"4. Verify network connectivity to the database server\n\n"
+                f"Database: {connection.settings_dict.get('NAME', 'unknown')}\n"
+                f"Host: {connection.settings_dict.get('HOST', 'localhost')}"
+            )
+
+    def __call__(self, request):
+        """
+        Handle the request, ensuring it runs within a transaction.
+
+        This method wraps the entire request/response cycle in a transaction
+        if one doesn't already exist, ensuring SET LOCAL ROLE works correctly.
+
+        Args:
+            request: The Django HttpRequest object
+
+        Returns:
+            HttpResponse: The response object
+        """
+        # Validate roles exist in PostgreSQL on first request (lazy validation)
+        self._validate_roles_in_database()
+
+        # Check if we're already in a transaction
+        if connection.in_atomic_block:
+            # Already in a transaction, use normal middleware flow
+            logger.debug("RLS: Already in transaction, using normal flow")
+            return super().__call__(request)
+
+        # Not in a transaction - we need to create one
+        # This ensures SET LOCAL ROLE is transaction-scoped
+        logger.debug("RLS: Not in transaction, creating atomic block")
+
+        try:
+            with transaction.atomic():
+                # Process request within transaction
+                response = super().__call__(request)
+                return response
+        except Exception as e:
+            # Log the error for debugging
+            logger.error(
+                f"RLS: Exception during request processing: {e.__class__.__name__}: {e}"
+            )
+            # Re-raise - Django will handle it
+            raise
 
     def extract_role(self, request):
         """
@@ -412,7 +612,19 @@ class PostgresRLSMiddleware(MiddlewareMixin):
             ImproperlyConfigured: If configuration is invalid
         """
         # Get the role from the subclass implementation
-        role = self.extract_role(request)
+        try:
+            role = self.extract_role(request)
+        except Exception as e:
+            raise ImproperlyConfigured(
+                f"PostgreSQL RLS Error: Failed to extract role from request: {e}\n\n"
+                f"The extract_role() method raised an exception.\n\n"
+                f"Please check your middleware implementation:\n"
+                f"  class YourMiddleware(PostgresRLSMiddleware):\n"
+                f"      def extract_role(self, request):\n"
+                f"          # Your role extraction logic here\n"
+                f"          return 'user'  # or 'staff', 'superuser', etc.\n\n"
+                f"Error details: {e}"
+            )
 
         # Map to PostgreSQL role
         pg_role = self.role_mapping.get(role, 'app_user')  # Default to app_user
@@ -422,7 +634,20 @@ class PostgresRLSMiddleware(MiddlewareMixin):
             pg_role = self._validate_role(pg_role)
         except ValueError as e:
             self._audit_log('role_validation_failed', pg_role, '', request, error=e)
-            raise
+            # Enhance the error message with more context
+            raise ValueError(
+                f"PostgreSQL RLS Security Error: Invalid role '{pg_role}'\n\n"
+                f"The role '{pg_role}' (mapped from '{role}') is not in the whitelist.\n\n"
+                f"Valid roles: {', '.join(sorted(self.valid_roles))}\n\n"
+                f"To fix this:\n"
+                f"1. Add the role to POSTGRES_RLS_VALID_ROLES in settings.py:\n"
+                f"   POSTGRES_RLS_VALID_ROLES = frozenset({sorted(self.valid_roles | {pg_role})})\n\n"
+                f"2. Or update your role mapping:\n"
+                f"   POSTGRES_RLS_ROLE_MAPPING = {{\n"
+                f"       '{role}': 'app_user',  # Map to an existing valid role\n"
+                f"   }}\n\n"
+                f"3. Or update your extract_role() method to return a valid role name."
+            ) from e
 
         # Get and sanitize user ID
         user_id = self.get_user_id(request)
@@ -434,10 +659,21 @@ class PostgresRLSMiddleware(MiddlewareMixin):
                 self._audit_log('role_switch', pg_role, user_id, request)
 
         except Exception as e:
-            logger.error(f"Error setting PostgreSQL role: {e}")
+            error_msg = (
+                f"PostgreSQL RLS Error: Failed to set role '{pg_role}'\n\n"
+                f"Database error during role switch: {e.__class__.__name__}: {e}\n\n"
+                f"Troubleshooting:\n"
+                f"1. Verify the PostgreSQL role exists:\n"
+                f"   SELECT rolname FROM pg_roles WHERE rolname = '{pg_role}';\n\n"
+                f"2. Verify the application role has permission to switch:\n"
+                f"   GRANT {pg_role} TO {connection.settings_dict.get('USER', 'app_role')};\n\n"
+                f"3. Check PostgreSQL logs for more details\n\n"
+                f"4. Ensure PostgreSQL version supports RLS (9.5+)"
+            )
+            logger.error(error_msg)
             self._audit_log('role_switch_failed', pg_role, user_id, request, error=e)
-            # Re-raise to ensure the request fails if RLS setup fails
-            raise
+            # Re-raise with enhanced message
+            raise type(e)(error_msg) from e
 
         return None
 
@@ -495,7 +731,8 @@ class PostgresRLSMiddleware(MiddlewareMixin):
 
 
 @contextmanager
-def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id', valid_roles=None):
+def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id',
+             valid_roles=None, ensure_transaction=True):
     """
     Context manager for explicit PostgreSQL role switching with RLS.
 
@@ -510,28 +747,38 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
         session_uid_variable: Session variable name for user ID (default: 'app.current_user_id')
         valid_roles: Optional set/list of valid roles for validation
                      If None, no validation is performed
+        ensure_transaction: If True (default), ensures context runs in a transaction.
+                           If False, skips transaction check (use with caution!)
 
     Yields:
         None
 
     Raises:
         ValueError: If role_name is not in valid_roles (when provided)
-        ImproperlyConfigured: If configuration is invalid
+        ImproperlyConfigured: If configuration is invalid or no transaction exists
+        RuntimeError: If not in a transaction and ensure_transaction=True
 
     Example:
-        # Basic usage
-        with rls_role('app_user'):
-            # All queries here execute as app_user
-            MyModel.objects.all()
+        # Basic usage (requires transaction.atomic() wrapper)
+        with transaction.atomic():
+            with rls_role('app_user'):
+                # All queries here execute as app_user
+                MyModel.objects.all()
 
         # With user ID
-        with rls_role('app_user', user_id=123):
-            # Queries execute as app_user with user_id=123 in session
-            MyModel.objects.filter(owner_id=123)
+        with transaction.atomic():
+            with rls_role('app_user', user_id=123):
+                # Queries execute as app_user with user_id=123 in session
+                MyModel.objects.filter(owner_id=123)
 
         # With validation
         valid_roles = {'app_user', 'app_staff', 'app_superuser'}
-        with rls_role('app_user', valid_roles=valid_roles):
+        with transaction.atomic():
+            with rls_role('app_user', valid_roles=valid_roles):
+                MyModel.objects.all()
+
+        # Automatic transaction management
+        with rls_role('app_user'):  # Will create transaction if needed
             MyModel.objects.all()
     """
     # Validate role if valid_roles provided - use shared validation logic
@@ -541,24 +788,43 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
     # Sanitize user_id - use shared sanitization logic
     user_id_str = _sanitize_user_id(user_id)
 
-    cursor = None
-    try:
-        cursor = connection.cursor()
+    # Check if we're in a transaction
+    needs_transaction = ensure_transaction and not connection.in_atomic_block
 
-        # Use shared SQL execution logic for consistency with middleware
-        _execute_set_role(cursor, role_name, user_id_str, session_uid_variable)
-        logger.debug(f"RLS Context: Role set via shared logic")
+    if needs_transaction:
+        logger.debug(
+            f"RLS Context: Not in transaction, creating atomic block for role '{role_name}'"
+        )
 
-        yield
+    # Define the core logic
+    def _execute_role_switch():
+        cursor = None
+        try:
+            cursor = connection.cursor()
 
-    finally:
-        # Always reset role when exiting context
-        if cursor:
-            try:
-                # Use shared SQL execution logic
-                _execute_reset_role(cursor)
-                logger.debug("RLS Context: Role reset via shared logic")
-            except Exception as e:
-                logger.warning(f"Error resetting role in context manager: {e}")
-            finally:
-                cursor.close()
+            # Use shared SQL execution logic for consistency with middleware
+            _execute_set_role(cursor, role_name, user_id_str, session_uid_variable)
+            logger.debug(f"RLS Context: Role set to '{role_name}' via shared logic")
+
+            yield
+
+        finally:
+            # Always reset role when exiting context
+            if cursor:
+                try:
+                    # Use shared SQL execution logic
+                    _execute_reset_role(cursor)
+                    logger.debug("RLS Context: Role reset via shared logic")
+                except Exception as e:
+                    logger.warning(f"Error resetting role in context manager: {e}")
+                finally:
+                    cursor.close()
+
+    # Execute with or without transaction wrapper
+    if needs_transaction:
+        # Wrap in transaction
+        with transaction.atomic():
+            yield from _execute_role_switch()
+    else:
+        # Execute directly
+        yield from _execute_role_switch()

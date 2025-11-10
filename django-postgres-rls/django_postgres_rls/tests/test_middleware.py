@@ -329,6 +329,17 @@ class TestMiddlewareIntegration(TestCase):
         mock_cursor = MagicMock()
         mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
 
+        # Mock the pg_roles query to return configured roles
+        def mock_fetchall():
+            # Check what query was executed
+            last_call = mock_cursor.execute.call_args
+            if last_call and 'pg_roles' in str(last_call):
+                # Return the roles that middleware expects
+                return [('app_user',), ('app_staff',), ('app_superuser',)]
+            return []
+
+        mock_cursor.fetchall.side_effect = mock_fetchall
+
         # Create middleware with a simple get_response
         response_content = "Test Response"
         middleware = ConcreteRLSMiddleware(
@@ -438,7 +449,7 @@ class TestSecurityConcerns(TestCase):
         request.user = Mock(is_authenticated=True, id=1)
 
         # Should raise ValueError because the mapped role is not in valid_roles
-        with pytest.raises(ValueError, match="Invalid PostgreSQL role"):
+        with pytest.raises(ValueError, match="Invalid role"):
             middleware.process_request(request)
 
     @patch('django_postgres_rls.middleware.connection')
@@ -605,7 +616,7 @@ class TestRoleValidation(TestCase):
         request = self.factory.get('/')
         request.user = Mock(is_authenticated=True, id=1)
 
-        with pytest.raises(ValueError, match="Invalid PostgreSQL role"):
+        with pytest.raises(ValueError, match="Invalid role"):
             middleware.process_request(request)
 
     @patch('django.conf.settings')
@@ -629,7 +640,7 @@ class TestRoleValidation(TestCase):
         request.user = Mock(is_authenticated=True, id=1)
 
         # Should reject the malicious role
-        with pytest.raises(ValueError, match="Invalid PostgreSQL role"):
+        with pytest.raises(ValueError, match="Invalid role"):
             middleware.process_request(request)
 
 

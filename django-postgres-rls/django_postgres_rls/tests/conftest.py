@@ -96,6 +96,28 @@ def postgres_connection_params(postgres_container: Dict) -> Dict[str, any]:
     return postgres_container['params']
 
 
+@pytest.fixture(scope="session", autouse=True)
+def configure_postgres_for_all_tests(postgres_container: Dict):
+    """
+    Configure Django to use PostgreSQL from testcontainers/environment for ALL tests.
+
+    This is an autouse fixture that ensures unit tests and integration tests
+    both use the same PostgreSQL instance.
+    """
+    from django.conf import settings
+
+    # Update database configuration with postgres_container parameters
+    settings.DATABASES['default'].update({
+        'NAME': postgres_container['params']['dbname'],
+        'USER': postgres_container['params']['user'],
+        'PASSWORD': postgres_container['params']['password'],
+        'HOST': postgres_container['params']['host'],
+        'PORT': postgres_container['params']['port'],
+    })
+
+    return postgres_container
+
+
 @pytest.fixture(scope="function")
 def postgres_db(postgres_container: Dict, django_db_setup, django_db_blocker):
     """
