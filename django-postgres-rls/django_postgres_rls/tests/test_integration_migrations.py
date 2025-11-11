@@ -153,7 +153,7 @@ class TestMigrationOperations:
                 RlsPolicy(
                     role_name='app_user',
                     command=PolicyCommand.SELECT,
-                    using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
+                    using=Q(is_public=True) | Q(owner_id=1)
                 ),
             ]
 

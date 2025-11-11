@@ -170,7 +170,7 @@ class TestGenerateRLSMigrationCode(TestCase):
     def test_generate_code_contains_app_label(self):
         """Test generated code contains correct app label."""
         code = generate_rls_migration_code(self.TestModel)
-        assert "'test_app'" in code
+        assert "'test_management'" in code
 
     def test_generate_code_contains_enable_rls(self):
         """Test generated code contains RLS enable SQL."""

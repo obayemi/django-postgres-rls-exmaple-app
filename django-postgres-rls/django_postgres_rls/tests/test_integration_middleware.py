@@ -12,6 +12,7 @@ from django.http import HttpResponse, HttpRequest
 from django.contrib.auth.models import AnonymousUser
 
 from django_postgres_rls import PostgresRLSMiddleware
+from django.db import transaction
 from .integration_utils import (
     get_current_role,
     get_session_variable,
@@ -62,17 +63,19 @@ class TestMiddlewareRoleSwitching:
         # Get initial role
         initial_role = get_current_role()
 
-        # Process request
-        middleware.process_request(request)
+        # Wrap in transaction (SET LOCAL ROLE requires a transaction)
+        with transaction.atomic():
+            # Process request
+            middleware.process_request(request)
 
-        # Verify role was switched
-        current_role = get_current_role()
-        assert current_role == 'app_staff'
-        assert current_role != initial_role
+            # Verify role was switched
+            current_role = get_current_role()
+            assert current_role == 'app_staff'
+            assert current_role != initial_role
 
-        # Process response (should reset role)
-        response = HttpResponse()
-        middleware.process_response(request, response)
+            # Process response (should reset role)
+            response = HttpResponse()
+            middleware.process_response(request, response)
 
         # Verify role was reset
         reset_role()
@@ -88,12 +91,14 @@ class TestMiddlewareRoleSwitching:
         request.user.is_superuser = False
         request.user.id = 456
 
-        # Process request
-        middleware.process_request(request)
+        # Wrap in transaction
+        with transaction.atomic():
+            # Process request
+            middleware.process_request(request)
 
-        # Verify session variable was set
-        user_id = get_session_variable('app.current_user_id')
-        assert user_id == '456'
+            # Verify session variable was set
+            user_id = get_session_variable('app.current_user_id')
+            assert user_id == '456'
 
         # Cleanup
         reset_role()
@@ -107,12 +112,14 @@ class TestMiddlewareRoleSwitching:
 
         initial_role = get_current_role()
 
-        # Process request
-        middleware.process_request(request)
+        # Wrap in transaction
+        with transaction.atomic():
+            # Process request
+            middleware.process_request(request)
 
-        # Verify role was switched to user role
-        current_role = get_current_role()
-        assert current_role == 'app_user'
+            # Verify role was switched to user role
+            current_role = get_current_role()
+            assert current_role == 'app_user'
 
         # Cleanup
         reset_role()
@@ -128,24 +135,26 @@ class TestMiddlewareRoleSwitching:
         request.user.is_superuser = False
         request.user.id = 123
 
-        # Process request (switch role)
-        middleware.process_request(request)
+        # Wrap in transaction
+        with transaction.atomic():
+            # Process request (switch role)
+            middleware.process_request(request)
 
-        # Verify role was switched
-        assert get_current_role() == 'app_staff'
+            # Verify role was switched
+            assert get_current_role() == 'app_staff'
 
-        # Simulate exception
-        exception = Exception("Test exception")
+            # Simulate exception
+            exception = Exception("Test exception")
 
-        # Process exception
-        result = middleware.process_exception(request, exception)
+            # Process exception
+            result = middleware.process_exception(request, exception)
 
-        # Should not suppress exception
-        assert result is None
+            # Should not suppress exception
+            assert result is None
 
-        # Role should be reset
-        current_role = get_current_role()
-        assert current_role != 'app_staff'
+            # Role should be reset
+            current_role = get_current_role()
+            assert current_role != 'app_staff'
 
     def test_middleware_with_superuser(self, postgres_db, postgres_test_roles):
         """Test middleware with superuser role."""
@@ -158,12 +167,14 @@ class TestMiddlewareRoleSwitching:
         request.user.is_superuser = True
         request.user.id = 1
 
-        # Process request
-        middleware.process_request(request)
+        # Wrap in transaction
+        with transaction.atomic():
+            # Process request
+            middleware.process_request(request)
 
-        # Verify role was switched to superuser
-        current_role = get_current_role()
-        assert current_role == 'app_superuser'
+            # Verify role was switched to superuser
+            current_role = get_current_role()
+            assert current_role == 'app_superuser'
 
         # Cleanup
         reset_role()
@@ -178,12 +189,14 @@ class TestMiddlewareRoleSwitching:
         request.user.is_authenticated = True
         request.user.id = 789
 
-        # Process request
-        middleware.process_request(request)
+        # Wrap in transaction
+        with transaction.atomic():
+            # Process request
+            middleware.process_request(request)
 
-        # Verify custom role was used
-        current_role = get_current_role()
-        assert current_role == 'app_staff'
+            # Verify custom role was used
+            current_role = get_current_role()
+            assert current_role == 'app_staff'
 
         # Cleanup
         reset_role()
@@ -194,6 +207,8 @@ class TestMiddlewareWithRLSPolicies:
 
     def test_middleware_enforces_rls_policies(self, postgres_db, postgres_test_roles):
         """Test that middleware + RLS policies work together."""
+        from .integration_utils import grant_table_permissions
+
         # Create test table
         with connection.cursor() as cursor:
             cursor.execute("""
@@ -203,6 +218,9 @@ class TestMiddlewareWithRLSPolicies:
                     title TEXT
                 )
             """)
+
+        # Grant permissions to test roles
+        grant_table_permissions('test_middleware_docs', ['app_user', 'app_staff'])
 
         # Enable RLS
         enable_rls('test_middleware_docs', force=True)
@@ -238,28 +256,31 @@ class TestMiddlewareWithRLSPolicies:
         request.user.is_superuser = False
         request.user.id = 1
 
-        middleware.process_request(request)
+        with transaction.atomic():
+            middleware.process_request(request)
 
-        # Should see only user 1's document
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT COUNT(*) FROM test_middleware_docs")
-            count = cursor.fetchone()[0]
-            assert count == 1
+            # Should see only user 1's document
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) FROM test_middleware_docs")
+                count = cursor.fetchone()[0]
+                assert count == 1
 
-        middleware.process_response(request, HttpResponse())
+            middleware.process_response(request, HttpResponse())
+
         reset_role()
 
         # Test as staff user
         request.user.is_staff = True
         request.user.id = 999
 
-        middleware.process_request(request)
+        with transaction.atomic():
+            middleware.process_request(request)
 
-        # Staff should see all documents
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT COUNT(*) FROM test_middleware_docs")
-            count = cursor.fetchone()[0]
-            assert count == 2
+            # Staff should see all documents
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT COUNT(*) FROM test_middleware_docs")
+                count = cursor.fetchone()[0]
+                assert count == 2
 
         reset_role()
 
@@ -279,11 +300,12 @@ class TestMiddlewareWithRLSPolicies:
         request1.user.is_superuser = False
         request1.user.id = 100
 
-        middleware.process_request(request1)
-        role1 = get_current_role()
-        user_id1 = get_session_variable('app.current_user_id')
+        with transaction.atomic():
+            middleware.process_request(request1)
+            role1 = get_current_role()
+            user_id1 = get_session_variable('app.current_user_id')
+            middleware.process_response(request1, HttpResponse())
 
-        middleware.process_response(request1, HttpResponse())
         reset_role()
 
         # Request 2 with different user
@@ -294,14 +316,15 @@ class TestMiddlewareWithRLSPolicies:
         request2.user.is_superuser = False
         request2.user.id = 200
 
-        middleware.process_request(request2)
-        role2 = get_current_role()
-        user_id2 = get_session_variable('app.current_user_id')
+        with transaction.atomic():
+            middleware.process_request(request2)
+            role2 = get_current_role()
+            user_id2 = get_session_variable('app.current_user_id')
 
-        # Verify isolation
-        assert role2 == 'app_staff'
-        assert user_id2 == '200'
-        assert user_id1 != user_id2
+            # Verify isolation
+            assert role2 == 'app_staff'
+            assert user_id2 == '200'
+            assert user_id1 != user_id2
 
         reset_role()
 
@@ -316,15 +339,16 @@ class TestMiddlewareWithRLSPolicies:
         request.user.is_superuser = False
         request.user.id = None  # No ID
 
-        # Should not raise exception
-        middleware.process_request(request)
+        with transaction.atomic():
+            # Should not raise exception
+            middleware.process_request(request)
 
-        # Role should still be switched
-        assert get_current_role() == 'app_user'
+            # Role should still be switched
+            assert get_current_role() == 'app_user'
 
-        # Session variable should not be set (or set to empty)
-        user_id = get_session_variable('app.current_user_id')
-        # Might be None or empty string depending on implementation
+            # Session variable should not be set (or set to empty)
+            user_id = get_session_variable('app.current_user_id')
+            # Might be None or empty string depending on implementation
 
         reset_role()
 
@@ -351,10 +375,11 @@ class TestMiddlewareConfiguration:
         request.user.is_superuser = False
         request.user.id = 123
 
-        middleware.process_request(request)
+        with transaction.atomic():
+            middleware.process_request(request)
 
-        # Should use custom mapping
-        assert get_current_role() == 'app_staff'
+            # Should use custom mapping
+            assert get_current_role() == 'app_staff'
 
         reset_role()
 
@@ -371,9 +396,10 @@ class TestMiddlewareConfiguration:
         request.user.is_superuser = False
         request.user.id = 123
 
-        # Should succeed with valid role
-        middleware.process_request(request)
-        assert get_current_role() == 'app_staff'
+        with transaction.atomic():
+            # Should succeed with valid role
+            middleware.process_request(request)
+            assert get_current_role() == 'app_staff'
 
         reset_role()
 
@@ -387,7 +413,8 @@ class TestMiddlewareErrorHandling:
 
         class BadMiddleware(TestRLSMiddleware):
             def extract_role(self, request):
-                return 'invalid_role'  # Not in valid roles
+                # Return 'superuser' which maps to 'app_superuser' (not in valid_roles)
+                return 'superuser'
 
         middleware = BadMiddleware()
 
@@ -397,8 +424,10 @@ class TestMiddlewareErrorHandling:
         request.user.id = 123
 
         # Should raise ValueError for invalid role
+        # The ValueError is raised before the role switch, so transaction doesn't matter
         with pytest.raises(ValueError):
-            middleware.process_request(request)
+            with transaction.atomic():
+                middleware.process_request(request)
 
     def test_middleware_process_response_always_runs(self, postgres_db, postgres_test_roles):
         """Test that process_response always resets role."""
@@ -411,15 +440,16 @@ class TestMiddlewareErrorHandling:
         request.user.is_superuser = False
         request.user.id = 123
 
-        # Process request
-        middleware.process_request(request)
-        assert get_current_role() == 'app_staff'
+        with transaction.atomic():
+            # Process request
+            middleware.process_request(request)
+            assert get_current_role() == 'app_staff'
 
-        # Process response
-        response = HttpResponse()
-        middleware.process_response(request, response)
+            # Process response
+            response = HttpResponse()
+            middleware.process_response(request, response)
 
-        # Role should be reset
-        reset_role()
-        current_role = get_current_role()
-        assert current_role != 'app_staff'
+            # Role should be reset
+            reset_role()
+            current_role = get_current_role()
+            assert current_role != 'app_staff'

@@ -907,14 +907,20 @@ class TestContextManager(TestCase):
         """Test basic context manager usage."""
         mock_cursor = MagicMock()
         mock_connection.cursor.return_value = mock_cursor
+        mock_connection.in_atomic_block = True
+
+        # Mock the fetchone to return a role name and user_id
+        mock_cursor.fetchone.return_value = ['test_user']
 
         with rls_role('app_user'):
             pass
 
-        # Verify role was set and reset
+        # Verify role was set and restored
         calls = [str(call) for call in mock_cursor.execute.call_args_list]
+        # Should have calls to get current role, set role, and restore role
         assert any('SET LOCAL ROLE' in call and 'app_user' in call for call in calls)
-        assert any('RESET ROLE' in call for call in calls)
+        # Should restore to previous role (not RESET)
+        assert len([c for c in calls if 'SET LOCAL ROLE' in c]) >= 2  # Set and restore
 
     @patch('django_postgres_rls.middleware.connection')
     def test_context_manager_with_user_id(self, mock_connection):
@@ -953,14 +959,19 @@ class TestContextManager(TestCase):
         """Test that context manager resets role even on exception."""
         mock_cursor = MagicMock()
         mock_connection.cursor.return_value = mock_cursor
+        mock_connection.in_atomic_block = True
+
+        # Mock the fetchone to return a role name
+        mock_cursor.fetchone.return_value = ['test_user']
 
         with pytest.raises(RuntimeError):
             with rls_role('app_user'):
                 raise RuntimeError("Test error")
 
-        # Verify RESET ROLE was still called
+        # Verify role was still restored (not RESET)
         calls = [str(call) for call in mock_cursor.execute.call_args_list]
-        assert any('RESET ROLE' in call for call in calls)
+        # Should have calls to set and restore role
+        assert len([c for c in calls if 'SET LOCAL ROLE' in c]) >= 2  # Set and restore
 
     @patch('django_postgres_rls.middleware.connection')
     def test_context_manager_custom_session_variable(self, mock_connection):

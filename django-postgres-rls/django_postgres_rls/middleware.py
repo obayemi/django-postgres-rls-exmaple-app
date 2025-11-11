@@ -872,8 +872,19 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
     # Define the core logic
     def _execute_role_switch():
         cursor = None
+        previous_role = None
+        previous_user_id = None
         try:
             cursor = connection.cursor()
+
+            # Save the current role and user ID before switching
+            cursor.execute("SELECT current_user")
+            previous_role = cursor.fetchone()[0]
+
+            # Use current_setting with missing_ok=true to avoid errors if variable doesn't exist
+            cursor.execute(f"SELECT current_setting('{session_uid_variable}', true)")
+            previous_user_id = cursor.fetchone()[0]
+            # Will be NULL/None if not set
 
             # Use shared SQL execution logic for consistency with middleware
             _execute_set_role(cursor, role_name, user_id_str, session_uid_variable)
@@ -882,14 +893,27 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
             yield
 
         finally:
-            # Always reset role when exiting context
+            # Always restore previous role when exiting context
             if cursor:
                 try:
-                    # Use shared SQL execution logic
-                    _execute_reset_role(cursor)
-                    logger.debug("RLS Context: Role reset via shared logic")
+                    if previous_role:
+                        from psycopg2 import sql
+                        # Restore to previous role (which might be another SET LOCAL ROLE)
+                        cursor.execute(
+                            sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(previous_role))
+                        )
+                        logger.debug(f"RLS Context: Role restored to '{previous_role}'")
+
+                        # Restore previous user ID if it was set
+                        if previous_user_id is not None:
+                            cursor.execute(
+                                sql.SQL("SELECT set_config({}, %s, true)").format(
+                                    sql.Literal(session_uid_variable)
+                                ),
+                                [previous_user_id]
+                            )
                 except Exception as e:
-                    logger.warning(f"Error resetting role in context manager: {e}")
+                    logger.warning(f"Error restoring role in context manager: {e}")
                 finally:
                     cursor.close()
 

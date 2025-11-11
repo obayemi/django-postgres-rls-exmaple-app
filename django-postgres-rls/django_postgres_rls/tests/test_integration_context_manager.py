@@ -78,6 +78,8 @@ class TestContextManagerRoleSwitching:
 
     def test_context_manager_with_queries(self, postgres_db, postgres_test_roles):
         """Test context manager with actual database queries."""
+        from .integration_utils import grant_table_permissions
+
         # Create test table
         with connection.cursor() as cursor:
             cursor.execute("""
@@ -87,6 +89,9 @@ class TestContextManagerRoleSwitching:
                     title TEXT
                 )
             """)
+
+        # Grant permissions to test roles
+        grant_table_permissions('test_ctx_docs', ['app_user', 'app_staff'])
 
         # Enable RLS
         enable_rls('test_ctx_docs', force=True)
