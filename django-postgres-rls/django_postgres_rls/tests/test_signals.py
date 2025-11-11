@@ -44,7 +44,7 @@ class TestModelRegistration(TestCase):
         """Test registering a model."""
         class TestModel(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         # Register model
         register_rls_model(TestModel)
@@ -58,7 +58,7 @@ class TestModelRegistration(TestCase):
         @register_rls_model
         class TestModel(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         # Check it's registered
         registered = get_registered_models()
@@ -68,7 +68,7 @@ class TestModelRegistration(TestCase):
         """Test that register_rls_model returns the model unchanged."""
         class TestModel(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         result = register_rls_model(TestModel)
         assert result is TestModel
@@ -77,11 +77,11 @@ class TestModelRegistration(TestCase):
         """Test registering multiple models."""
         class TestModel1(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         class TestModel2(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         register_rls_model(TestModel1)
         register_rls_model(TestModel2)
@@ -95,7 +95,7 @@ class TestModelRegistration(TestCase):
         """Test registering the same model twice doesn't duplicate."""
         class TestModel(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         register_rls_model(TestModel)
         register_rls_model(TestModel)
@@ -107,7 +107,7 @@ class TestModelRegistration(TestCase):
         """Test unregistering a model."""
         class TestModel(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         register_rls_model(TestModel)
         assert TestModel in get_registered_models()
@@ -119,7 +119,7 @@ class TestModelRegistration(TestCase):
         """Test unregistering a model that wasn't registered."""
         class TestModel(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         # Should not raise error
         unregister_rls_model(TestModel)
@@ -128,7 +128,7 @@ class TestModelRegistration(TestCase):
         """Test that get_registered_models returns a copy."""
         class TestModel(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         register_rls_model(TestModel)
 
@@ -162,7 +162,7 @@ class TestAutoApplyRLSPolicies(TestCase):
     def test_auto_apply_no_registered_models(self, mock_apply):
         """Test signal handler with no registered models."""
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         auto_apply_rls_policies(
             sender=None,
@@ -182,13 +182,13 @@ class TestAutoApplyRLSPolicies(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
                 db_table = 'test_model'
 
         register_rls_model(TestModel)
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         mock_apply.return_value = (1, 0)  # 1 created, 0 skipped
 
@@ -215,7 +215,7 @@ class TestAutoApplyRLSPolicies(TestCase):
         register_rls_model(TestModel)
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'  # Different app
+        mock_app_config.label = 'test_signals'  # Different app
 
         auto_apply_rls_policies(
             sender=None,
@@ -231,12 +231,12 @@ class TestAutoApplyRLSPolicies(TestCase):
         """Test signal handler with model that has no policies."""
         class TestModel(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         register_rls_model(TestModel)
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         auto_apply_rls_policies(
             sender=None,
@@ -254,19 +254,19 @@ class TestAutoApplyRLSPolicies(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         class TestModel2(RLSModel, models.Model):
             rls_policies = [RlsPolicy(role_name='app_staff', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         register_rls_model(TestModel1)
         register_rls_model(TestModel2)
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         mock_apply.return_value = (1, 0)
 
@@ -287,12 +287,12 @@ class TestAutoApplyRLSPolicies(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         register_rls_model(TestModel)
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         mock_apply.side_effect = Exception("Database error")
 
@@ -313,12 +313,12 @@ class TestAutoApplyRLSPolicies(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         register_rls_model(TestModel)
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         mock_apply.return_value = (1, 0)
 
@@ -346,11 +346,11 @@ class TestSetupRLSForApp(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         class TestModel2(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         mock_app_config = Mock(spec=AppConfig)
         mock_app_config.get_models.return_value = [TestModel1, TestModel2]
@@ -393,7 +393,7 @@ class TestSetupRLSForApp(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         mock_app_config = Mock(spec=AppConfig)
         mock_app_config.get_models.return_value = [TestModel]
@@ -418,7 +418,7 @@ class TestSetupRLSForModel(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         mock_apply.return_value = (1, 0)
 
@@ -433,7 +433,7 @@ class TestSetupRLSForModel(TestCase):
         """Test setup for model without policies."""
         class TestModel(RLSModel, models.Model):
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         setup_rls_for_model(TestModel, verbosity=1)
 
@@ -448,7 +448,7 @@ class TestSetupRLSForModel(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         mock_apply.side_effect = Exception("Database error")
 
@@ -466,7 +466,7 @@ class TestSetupRLSForModel(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         mock_apply.return_value = (1, 0)
 
@@ -497,14 +497,14 @@ class TestIntegration(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         # Verify registration
         assert TestModel in get_registered_models()
 
         # Simulate post_migrate signal
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         mock_apply.return_value = (1, 0)
 
@@ -525,13 +525,13 @@ class TestIntegration(TestCase):
             rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         class TestModel2(RLSModel, models.Model):
             rls_policies = [RlsPolicy(role_name='app_staff', using='true')]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_signals'
 
         mock_app_config = Mock(spec=AppConfig)
         mock_app_config.get_models.return_value = [TestModel1, TestModel2]
@@ -571,7 +571,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.cursor.return_value = mock_cursor
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Call handler - should use default True for POSTGRES_RLS_AUTO_CREATE_ROLES
         auto_create_rls_roles(
@@ -597,7 +597,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.vendor = 'postgresql'
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Call handler
         auto_create_rls_roles(
@@ -627,7 +627,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.cursor.return_value = mock_cursor
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Call handler
         auto_create_rls_roles(
@@ -665,7 +665,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.cursor.return_value = mock_cursor
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Call handler
         auto_create_rls_roles(
@@ -695,7 +695,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.vendor = 'sqlite'  # Not PostgreSQL
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Call handler
         auto_create_rls_roles(
@@ -719,7 +719,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.vendor = 'postgresql'
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Call handler
         auto_create_rls_roles(
@@ -755,7 +755,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.cursor.return_value = mock_cursor
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Call handler - should not raise exception
         auto_create_rls_roles(
@@ -785,7 +785,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.cursor.return_value = mock_cursor
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Call handler twice (simulating multiple apps)
         auto_create_rls_roles(
@@ -823,7 +823,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.cursor.return_value = mock_cursor
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Call handler
         auto_create_rls_roles(
@@ -868,7 +868,7 @@ class TestAutoCreateRLSRoles(TestCase):
         mock_connection.cursor.return_value = mock_cursor
 
         mock_app_config = Mock(spec=AppConfig)
-        mock_app_config.label = 'test_app'
+        mock_app_config.label = 'test_signals'
 
         # Test with high verbosity
         with patch('django_postgres_rls.signals.logger') as mock_logger:

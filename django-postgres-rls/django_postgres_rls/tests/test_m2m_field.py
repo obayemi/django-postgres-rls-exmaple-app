@@ -55,7 +55,7 @@ class TestRlsManyToManyField(TestCase):
             )
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_m2m_field'
 
         # The through model should be created and have the policies
         # Note: In a real Django app, this happens during app ready
@@ -86,7 +86,7 @@ class TestRlsManyToManyField(TestCase):
             added_at = models.DateTimeField(auto_now_add=True)
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_m2m_field'
 
         policies = [
             RlsPolicy(
@@ -107,7 +107,7 @@ class TestRlsManyToManyField(TestCase):
             )
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_m2m_field'
 
         # Manually trigger callbacks
         if hasattr(M2MTestDocument2, '_rls_m2m_callbacks'):
@@ -184,7 +184,7 @@ class TestRlsManyToManyField(TestCase):
             )
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_m2m_field'
 
         # Trigger callbacks
         if hasattr(M2MTestDocument3, '_rls_m2m_callbacks'):
@@ -219,7 +219,7 @@ class TestRlsManyToManyField(TestCase):
             )
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_m2m_field'
 
         # Trigger callbacks
         if hasattr(M2MTestDocument4, '_rls_m2m_callbacks'):

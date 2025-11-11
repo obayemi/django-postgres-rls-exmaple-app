@@ -20,7 +20,6 @@ from .integration_utils import (
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.django_db(transaction=True)
 class TestContextManagerRoleSwitching:
     """Test context manager role switching."""
 

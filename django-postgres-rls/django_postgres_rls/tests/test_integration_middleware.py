@@ -44,7 +44,6 @@ class TestRLSMiddleware(PostgresRLSMiddleware):
         return 'user'
 
 
-@pytest.mark.django_db(transaction=True)
 class TestMiddlewareRoleSwitching:
     """Test middleware role switching with real database."""
 
@@ -190,7 +189,6 @@ class TestMiddlewareRoleSwitching:
         reset_role()
 
 
-@pytest.mark.django_db(transaction=True)
 class TestMiddlewareWithRLSPolicies:
     """Test middleware integration with actual RLS policies."""
 
@@ -331,7 +329,6 @@ class TestMiddlewareWithRLSPolicies:
         reset_role()
 
 
-@pytest.mark.django_db(transaction=True)
 class TestMiddlewareConfiguration:
     """Test middleware configuration options."""
 
@@ -381,7 +378,6 @@ class TestMiddlewareConfiguration:
         reset_role()
 
 
-@pytest.mark.django_db(transaction=True)
 class TestMiddlewareErrorHandling:
     """Test middleware error handling."""
 

@@ -27,7 +27,6 @@ from .integration_utils import (
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.django_db(transaction=True)
 class TestMigrationOperations:
     """Test RLS migration operations."""
 
@@ -38,16 +37,17 @@ class TestMigrationOperations:
             title = models.CharField(max_length=200)
             owner_id = models.IntegerField()
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
+                    using='true'
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_apply_policies'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.SELECT,
-                        using='true'
-                    ),
-                ]
 
         # Create table
         with connection.schema_editor() as schema_editor:
@@ -73,16 +73,17 @@ class TestMigrationOperations:
         class TestModel(RLSModel, models.Model):
             title = models.CharField(max_length=200)
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
+                    using='true'
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_drop_policies'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.SELECT,
-                        using='true'
-                    ),
-                ]
 
         # Create table
         with connection.schema_editor() as schema_editor:
@@ -111,16 +112,17 @@ class TestMigrationOperations:
         class TestModel(RLSModel, models.Model):
             title = models.CharField(max_length=200)
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
+                    using='true'
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_idempotent'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.SELECT,
-                        using='true'
-                    ),
-                ]
 
         # Create table
         with connection.schema_editor() as schema_editor:
@@ -147,16 +149,17 @@ class TestMigrationOperations:
             owner_id = models.IntegerField()
             is_public = models.BooleanField()
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
+                    using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_q_objects'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.SELECT,
-                        using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
-                    ),
-                ]
 
         # Create table
         with connection.schema_editor() as schema_editor:
@@ -183,21 +186,22 @@ class TestMigrationOperations:
         class TestModel(RLSModel, models.Model):
             owner_id = models.IntegerField()
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
+                    using='owner_id = 1'
+                ),
+                RlsPolicy(
+                    role_name='app_staff',
+                    command=PolicyCommand.SELECT,
+                    using='true'
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_multi_role'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.SELECT,
-                        using='owner_id = 1'
-                    ),
-                    RlsPolicy(
-                        role_name='app_staff',
-                        command=PolicyCommand.SELECT,
-                        using='true'
-                    ),
-                ]
 
         # Create table
         with connection.schema_editor() as schema_editor:
@@ -222,16 +226,17 @@ class TestMigrationOperations:
         class TestModel(RLSModel, models.Model):
             data = models.CharField(max_length=200)
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_staff',
+                    command=PolicyCommand.ALL,
+                    using='true'
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_all_commands'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_staff',
-                        command=PolicyCommand.ALL,
-                        using='true'
-                    ),
-                ]
 
         # Create table
         with connection.schema_editor() as schema_editor:
@@ -258,17 +263,18 @@ class TestMigrationOperations:
             owner_id = models.IntegerField()
             status = models.CharField(max_length=50)
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.UPDATE,
+                    using="owner_id = 1",
+                    with_check="status = 'draft'"
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_with_check'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.UPDATE,
-                        using="owner_id = 1",
-                        with_check="status = 'draft'"
-                    ),
-                ]
 
         # Create table
         with connection.schema_editor() as schema_editor:
@@ -294,17 +300,18 @@ class TestMigrationOperations:
         class TestModel(RLSModel, models.Model):
             is_active = models.BooleanField()
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
+                    using='is_active = true',
+                    mode=PolicyMode.RESTRICTIVE
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_restrictive_mode'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.SELECT,
-                        using='is_active = true',
-                        mode=PolicyMode.RESTRICTIVE
-                    ),
-                ]
 
         # Create table
         with connection.schema_editor() as schema_editor:
@@ -330,16 +337,17 @@ class TestMigrationOperations:
         class TestModel(RLSModel, models.Model):
             data = models.CharField(max_length=200)
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
+                    using='true'
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_force_rls'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.SELECT,
-                        using='true'
-                    ),
-                ]
 
         # Create table
         with connection.schema_editor() as schema_editor:
@@ -369,30 +377,32 @@ class TestMigrationOperations:
         class TestModel1(RLSModel, models.Model):
             data = models.CharField(max_length=200)
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
+                    using='true'
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_policy_names_1'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.SELECT,
-                        using='true'
-                    ),
-                ]
 
         class TestModel2(RLSModel, models.Model):
             data = models.CharField(max_length=200)
 
+            rls_policies = [
+                RlsPolicy(
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
+                    using='true'
+                ),
+            ]
+
             class Meta:
                 app_label = 'tests'
                 db_table = 'test_policy_names_2'
-                rls_policies = [
-                    RlsPolicy(
-                        role_name='app_user',
-                        command=PolicyCommand.SELECT,
-                        using='true'
-                    ),
-                ]
 
         # Create tables
         with connection.schema_editor() as schema_editor:

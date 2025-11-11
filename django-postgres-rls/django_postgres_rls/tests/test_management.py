@@ -41,7 +41,7 @@ class TestGenerateRLSMigrationOperations(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_management'
                 db_table = 'test_model'
 
         self.TestModel = TestModel
@@ -152,7 +152,7 @@ class TestGenerateRLSMigrationCode(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_management'
                 db_table = 'test_model'
 
         self.TestModel = TestModel
@@ -220,7 +220,7 @@ class TestCreateRLSPoliciesOperation(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_management'
                 db_table = 'test_model'
 
         self.TestModel = TestModel
@@ -312,7 +312,7 @@ class TestApplyRLSPolicies(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_management'
                 db_table = 'test_model'
 
         self.TestModel = TestModel
@@ -392,7 +392,7 @@ class TestDropRLSPolicies(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_management'
                 db_table = 'test_model'
 
         self.TestModel = TestModel
@@ -458,7 +458,7 @@ class TestEdgeCases(TestCase):
             name = models.CharField(max_length=100)
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_management'
                 db_table = 'test_model'
 
         operations = generate_rls_migration_operations(TestModel)
@@ -472,7 +472,7 @@ class TestEdgeCases(TestCase):
             name = models.CharField(max_length=100)
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_management'
                 db_table = 'test_model'
 
         code = generate_rls_migration_code(TestModel)
@@ -485,7 +485,7 @@ class TestEdgeCases(TestCase):
             name = models.CharField(max_length=100)
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_management'
                 db_table = 'test_model'
 
         mock_cursor = MagicMock()

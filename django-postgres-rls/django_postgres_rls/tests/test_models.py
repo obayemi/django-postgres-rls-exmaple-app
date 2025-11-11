@@ -147,7 +147,7 @@ class TestRLSModel(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_document'
 
         # Model without policies
@@ -155,7 +155,7 @@ class TestRLSModel(TestCase):
             title = models.CharField(max_length=200)
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_article'
 
         self.TestDocument = TestDocument
@@ -219,7 +219,7 @@ class TestRLSModel(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_model'
 
         sql_statements = TestModel.get_policy_sql()
@@ -242,7 +242,7 @@ class TestRLSModel(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_model'
 
         sql_statements = TestModel.get_policy_sql()
@@ -264,7 +264,7 @@ class TestRLSModel(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_model'
 
         sql_statements = TestModel.get_policy_sql()
@@ -302,7 +302,7 @@ class TestRLSModel(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_model'
 
         policies = TestModel.get_rls_policies()
@@ -328,7 +328,7 @@ class TestQObjectToSQL(TestCase):
             status = models.CharField(max_length=50)
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_model'
 
         self.TestModel = TestModel
@@ -387,7 +387,7 @@ class TestQObjectToSQL(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_model_q'
 
         sql_statements = TestModel.get_policy_sql()
@@ -419,7 +419,7 @@ class TestPolicyEdgeCases(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_single'
 
         policies = TestModel.get_rls_policies()
@@ -442,7 +442,7 @@ class TestPolicyEdgeCases(TestCase):
             rls_policies = policies_list
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_many'
 
         policies = TestModel.get_rls_policies()
@@ -467,7 +467,7 @@ class TestPolicyEdgeCases(TestCase):
             ]
 
             class Meta:
-                app_label = 'test_app'
+                app_label = 'test_models'
                 db_table = 'test_format'
 
         sql_statements = TestModel.get_policy_sql()
