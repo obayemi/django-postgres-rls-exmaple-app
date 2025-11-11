@@ -99,8 +99,14 @@ def grant_table_permissions(table_name: str, roles: List[str],
     roles_str = ', '.join(roles)
 
     with connection.cursor() as cursor:
+        # Grant table permissions
         cursor.execute(
             f"GRANT {perms_str} ON {table_name} TO {roles_str}"
+        )
+
+        # Grant sequence permissions (needed for INSERT with SERIAL columns)
+        cursor.execute(
+            f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {roles_str}"
         )
 
 
@@ -200,7 +206,7 @@ def get_active_policies(table_name: str, role: Optional[str] = None) -> List[Dic
 
 def switch_role(role: str) -> None:
     """
-    Switch to a PostgreSQL role using SET LOCAL ROLE.
+    Switch to a PostgreSQL role using SET ROLE.
 
     Args:
         role: Role name to switch to
@@ -210,7 +216,7 @@ def switch_role(role: str) -> None:
     """
     with connection.cursor() as cursor:
         cursor.execute(
-            sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role))
+            sql.SQL("SET ROLE {}").format(sql.Identifier(role))
         )
 
 
@@ -254,7 +260,7 @@ def set_session_variable(name: str, value: str) -> None:
     """
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT set_config(%s, %s, true)",
+            "SELECT set_config(%s, %s, false)",
             [name, value]
         )
 

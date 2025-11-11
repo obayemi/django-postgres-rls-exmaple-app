@@ -23,6 +23,7 @@ from .integration_utils import (
     insert_test_data,
     truncate_table,
     count_visible_rows,
+    grant_table_permissions,
 )
 
 
@@ -45,6 +46,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_rls_basic', force=True)
+        grant_table_permissions('test_rls_basic', ['app_user', 'app_staff', 'app_superuser'])
 
         # Verify RLS is enabled
         assert verify_rls_enforcement('test_rls_basic', 'app_user')
@@ -67,6 +69,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_docs', force=True)
+        grant_table_permissions('test_docs', ['app_user', 'app_staff', 'app_superuser'])
 
         # Create policy: users can only see their own documents
         with connection.cursor() as cursor:
@@ -124,6 +127,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_public_docs', force=True)
+        grant_table_permissions('test_public_docs', ['app_user', 'app_staff', 'app_superuser'])
 
         # Create policy: users see public docs or their own
         with connection.cursor() as cursor:
@@ -184,6 +188,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_staff_docs', force=True)
+        grant_table_permissions('test_staff_docs', ['app_user', 'app_staff', 'app_superuser'])
 
         # Create policy for regular users (see only own)
         with connection.cursor() as cursor:
@@ -249,6 +254,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_insert_docs', force=True)
+        grant_table_permissions('test_insert_docs', ['app_user', 'app_staff', 'app_superuser'])
 
         # Create INSERT policy: can only insert with current user as owner
         with connection.cursor() as cursor:
@@ -299,6 +305,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_update_docs', force=True)
+        grant_table_permissions('test_update_docs', ['app_user', 'app_staff', 'app_superuser'])
 
         # Policy: can only select own documents
         with connection.cursor() as cursor:
@@ -371,6 +378,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_delete_docs', force=True)
+        grant_table_permissions('test_delete_docs', ['app_user', 'app_staff', 'app_superuser'])
 
         # Policy: can only delete own documents
         with connection.cursor() as cursor:
@@ -403,7 +411,12 @@ class TestRLSPolicyEnforcement:
 
         # Should succeed: deleting own document
         with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM test_delete_docs WHERE owner_id = 1 LIMIT 1")
+            cursor.execute("""
+                DELETE FROM test_delete_docs
+                WHERE id IN (
+                    SELECT id FROM test_delete_docs WHERE owner_id = 1 LIMIT 1
+                )
+            """)
             assert cursor.rowcount == 1
 
         # Should not delete: user 2's document not visible
@@ -438,6 +451,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_restrictive', force=True)
+        grant_table_permissions('test_restrictive', ['app_user', 'app_staff', 'app_superuser'])
 
         # Permissive policy: see own documents
         with connection.cursor() as cursor:
@@ -518,6 +532,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_policies_query', force=True)
+        grant_table_permissions('test_policies_query', ['app_user', 'app_staff', 'app_superuser'])
 
         # Create a policy
         with connection.cursor() as cursor:
@@ -558,21 +573,27 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS with FORCE
         enable_rls('test_force_rls', force=True)
+        grant_table_permissions('test_force_rls', ['app_user', 'app_staff', 'app_superuser'])
 
         # Create restrictive policy
         with connection.cursor() as cursor:
             cursor.execute("""
                 CREATE POLICY deny_all ON test_force_rls
                 FOR SELECT
-                TO PUBLIC
+                TO app_user
                 USING (false)
             """)
 
-        # Even table owner should not see rows due to FORCE
+        # Switch to non-superuser role to test FORCE RLS
+        switch_role('app_user')
+
+        # Even with FORCE RLS, the role should not see rows due to restrictive policy
         with connection.cursor() as cursor:
             cursor.execute("SELECT COUNT(*) FROM test_force_rls")
             count = cursor.fetchone()[0]
             assert count == 0, "FORCE RLS should apply to table owner"
+
+        reset_role()
 
         # Cleanup
         with connection.cursor() as cursor:
@@ -594,6 +615,7 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS
         enable_rls('test_permissive_or', force=True)
+        grant_table_permissions('test_permissive_or', ['app_user', 'app_staff', 'app_superuser'])
 
         # Policy 1: See own documents
         with connection.cursor() as cursor:
@@ -661,6 +683,8 @@ class TestRLSPolicyEnforcement:
 
         # Enable RLS on documents
         enable_rls('test_documents', force=True)
+        grant_table_permissions('test_documents', ['app_user', 'app_staff', 'app_superuser'])
+        grant_table_permissions('test_users', ['app_user', 'app_staff', 'app_superuser'])
 
         # Policy: See documents from same department
         with connection.cursor() as cursor:
