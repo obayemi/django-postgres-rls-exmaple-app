@@ -6,7 +6,7 @@ from django.test import TestCase
 from django.db import models
 from django.db.models import Q, F
 
-from django_postgres_rls import RlsManyToManyField, RlsPolicy, PolicyCommand
+from django_postgres_rls import RlsManyToManyField, RlsPolicy, PolicyCommand, CurrentUserId
 
 
 class TestRlsManyToManyField(TestCase):
@@ -18,7 +18,7 @@ class TestRlsManyToManyField(TestCase):
             RlsPolicy(
                 role_name='app_user',
                 command=PolicyCommand.ALL,
-                using=Q(owner_id=F('current_user_id'))
+                using=Q(owner_id=CurrentUserId())
             )
         ]
 
@@ -42,7 +42,7 @@ class TestRlsManyToManyField(TestCase):
             RlsPolicy(
                 role_name='app_user',
                 command=PolicyCommand.SELECT,
-                using="owner_id = current_setting('app.current_user_id')::int"
+                using=Q(owner_id=CurrentUserId())
             )
         ]
 
@@ -92,7 +92,7 @@ class TestRlsManyToManyField(TestCase):
             RlsPolicy(
                 role_name='app_user',
                 command=PolicyCommand.ALL,
-                using=Q(document__owner_id=F('current_user_id'))
+                using=Q(document__owner_id=CurrentUserId())
             )
         ]
 

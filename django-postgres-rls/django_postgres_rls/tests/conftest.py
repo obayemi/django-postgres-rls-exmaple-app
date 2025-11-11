@@ -228,7 +228,7 @@ def integration_test_models(postgres_db, postgres_test_roles):
     """
     from django.apps import apps
     from django.db import connection, models
-    from django_postgres_rls import RLSModel, RlsPolicy, PolicyCommand
+    from django_postgres_rls import RLSModel, RlsPolicy, PolicyCommand, CurrentUserId
     from django.db.models import Q, F
 
     # Create a test model dynamically
@@ -245,7 +245,7 @@ def integration_test_models(postgres_db, postgres_test_roles):
                 RlsPolicy(
                     role_name='app_user',
                     command=PolicyCommand.SELECT,
-                    using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
+                    using=Q(is_public=True) | Q(owner_id=CurrentUserId())
                 ),
                 # Staff can see all
                 RlsPolicy(

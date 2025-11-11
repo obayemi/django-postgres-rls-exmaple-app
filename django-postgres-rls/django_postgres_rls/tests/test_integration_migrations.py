@@ -13,6 +13,7 @@ from django_postgres_rls import (
     RlsPolicy,
     PolicyCommand,
     PolicyMode,
+    CurrentUserId,
     apply_rls_policies,
     drop_rls_policies,
 )
@@ -153,7 +154,7 @@ class TestMigrationOperations:
                 RlsPolicy(
                     role_name='app_user',
                     command=PolicyCommand.SELECT,
-                    using=Q(is_public=True) | Q(owner_id=1)
+                    using=Q(is_public=True) | Q(owner_id=CurrentUserId())
                 ),
             ]
 
