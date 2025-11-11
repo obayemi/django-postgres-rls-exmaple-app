@@ -1,7 +1,7 @@
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 from django.db.models import Q
-from django_postgres_rls import RLSModel, RlsPolicy, PolicyCommand, CurrentUserId
+from django_postgres_rls import RLSModel, RlsUser, RlsPolicy, PolicyCommand, CurrentUserId
 import uuid
 
 
@@ -32,7 +32,7 @@ class UserManager(BaseUserManager):
         return self.create_user(email, password, **extra_fields)
 
 
-class User(RLSModel, AbstractUser):
+class User(RlsUser, RLSModel, AbstractUser):
     """
     Custom User model that uses email as the primary identifier
     instead of username.
@@ -46,17 +46,21 @@ class User(RLSModel, AbstractUser):
 
     objects = UserManager()
 
+    def get_postgres_role(self):
+        """
+        Return the PostgreSQL role for this user.
+
+        Superusers get 'app_superuser' role, all other users get 'app_user' role.
+        """
+        if self.is_superuser:
+            return 'app_superuser'
+        return 'app_user'
+
     # RLS Policies using django-postgres-rls (defined as class attribute)
     rls_policies = [
         # Superusers have full access to all users
         RlsPolicy(
             role_name='app_superuser',
-            command=PolicyCommand.ALL,
-            using='true',
-        ),
-        # Staff have full access to all users
-        RlsPolicy(
-            role_name='app_staff',
             command=PolicyCommand.ALL,
             using='true',
         ),

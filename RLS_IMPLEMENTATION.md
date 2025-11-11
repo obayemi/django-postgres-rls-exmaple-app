@@ -35,7 +35,7 @@ Row-Level Security (RLS) is a PostgreSQL feature that restricts which rows can b
    - `app_user` - Regular users with limited access
    - `app_staff` - Staff users with elevated access
    - `app_superuser` - Superusers with full access
-   - Automatically created on migrate (configurable)
+   - Automatically created on migrate (requires `django_postgres_rls` in `INSTALLED_APPS`)
 
 ## Access Rules
 
@@ -153,6 +153,16 @@ buildings = Building.objects.all()
 ### Settings (config/settings.py)
 
 ```python
+# REQUIRED: Add django_postgres_rls to INSTALLED_APPS
+# This registers signal handlers for automatic role creation
+INSTALLED_APPS = [
+    'django.contrib.admin',
+    'django.contrib.auth',
+    # ...
+    'django_postgres_rls',  # Required for automatic role creation
+    # ... other apps
+]
+
 # Database with ATOMIC_REQUESTS
 DATABASES = {
     'default': {
@@ -175,6 +185,7 @@ POSTGRES_RLS_ROLE_MAPPING = {
 }
 
 # Auto-create roles on migrate (recommended for development)
+# Requires django_postgres_rls in INSTALLED_APPS to work
 POSTGRES_RLS_AUTO_CREATE_ROLES = True
 ```
 
@@ -430,11 +441,16 @@ This validates:
 
 ### Issue: "Role does not exist" errors
 
-**Solution:** Ensure roles are created. If `POSTGRES_RLS_AUTO_CREATE_ROLES = True`, run migrations:
+**Solution:** Ensure roles are created. If `POSTGRES_RLS_AUTO_CREATE_ROLES = True`:
+
+1. Verify `django_postgres_rls` is in `INSTALLED_APPS` (required for signal handlers)
+2. Run migrations:
 
 ```bash
 uv run python manage.py migrate
 ```
+
+**Note:** Automatic role creation only works if `django_postgres_rls` is in `INSTALLED_APPS`. Without it, signal handlers won't be registered and roles won't be created automatically.
 
 If manual role creation is needed:
 

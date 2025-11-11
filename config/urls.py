@@ -22,4 +22,6 @@ urlpatterns = [
     # API endpoints
     path('api/auth/', include('accounts.urls')),
     path('api/', include('buildings.urls')),
+    # Browsable API login/logout
+    path('api-auth/', include('rest_framework.urls')),
 ]

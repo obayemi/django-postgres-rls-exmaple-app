@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     # Third-party apps
+    'django_postgres_rls',  # Required for signal handlers (auto role creation)
     'rest_framework',
     'rest_framework_simplejwt',
     'django_filters',
@@ -51,6 +52,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -133,6 +135,17 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# Whitenoise configuration
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -146,6 +159,7 @@ AUTH_USER_MODEL = 'accounts.User'
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -173,16 +187,25 @@ SIMPLE_JWT = {
 
 # Django PostgreSQL RLS Configuration
 POSTGRES_RLS_VALID_ROLES = frozenset([
+    'app_anonymous',
     'app_user',
-    'app_staff',
     'app_superuser',
 ])
 
 POSTGRES_RLS_ROLE_MAPPING = {
+    'anonymous': 'app_anonymous',
     'user': 'app_user',
-    'staff': 'app_staff',
     'superuser': 'app_superuser',
 }
 
 # Auto-create roles on migrate (recommended for development)
 POSTGRES_RLS_AUTO_CREATE_ROLES = True
+
+# Paths that should skip RLS (authentication and admin endpoints)
+POSTGRES_RLS_WHITELIST = [
+    '/admin/',
+    '/api/auth/token/',
+    '/api/auth/token/refresh/',
+    '/api/auth/register/',
+    '/api-auth/',
+]

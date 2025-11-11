@@ -23,12 +23,6 @@ class Building(RLSModel, models.Model):
             command=PolicyCommand.ALL,
             using='true',
         ),
-        # Staff have full access to all buildings
-        RlsPolicy(
-            role_name='app_staff',
-            command=PolicyCommand.ALL,
-            using='true',
-        ),
         # Regular users can only see buildings they have access to via user_buildings
         RlsPolicy(
             role_name='app_user',
@@ -72,12 +66,6 @@ class Device(RLSModel, models.Model):
         # Superusers have full access to all devices
         RlsPolicy(
             role_name='app_superuser',
-            command=PolicyCommand.ALL,
-            using='true',
-        ),
-        # Staff have full access to all devices
-        RlsPolicy(
-            role_name='app_staff',
             command=PolicyCommand.ALL,
             using='true',
         ),
@@ -166,12 +154,6 @@ class UserBuilding(RLSModel, models.Model):
         # Superusers have full access to all user-building associations
         RlsPolicy(
             role_name='app_superuser',
-            command=PolicyCommand.ALL,
-            using='true',
-        ),
-        # Staff have full access to all user-building associations
-        RlsPolicy(
-            role_name='app_staff',
             command=PolicyCommand.ALL,
             using='true',
         ),

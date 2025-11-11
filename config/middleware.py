@@ -104,9 +104,10 @@ class RoleManagementMiddleware(MiddlewareMixin):
     1. X-User-Role header (if valid and in allowed_roles)
     2. JWT default_role
     3. Fallback based on user attributes
+    4. 'anonymous' for unauthenticated users
 
     Attributes added to request:
-        user_role (str): The active role ('user', 'staff', or 'superuser')
+        user_role (str): The active role ('anonymous', 'user', 'staff', or 'superuser')
     """
 
     def process_request(self, request):
@@ -118,8 +119,8 @@ class RoleManagementMiddleware(MiddlewareMixin):
             request.user_role = role
             logger.debug(f"User role set: {role}")
         else:
-            # For unauthenticated requests, default to 'user'
-            request.user_role = 'user'
+            # For unauthenticated requests, use 'anonymous' role
+            request.user_role = 'anonymous'
 
         return None
 
@@ -180,16 +181,16 @@ class ProjectRLSMiddleware(PostgresRLSMiddleware):
         """
         Extract the user's role from the request.
 
-        Returns the role set by RoleManagementMiddleware, or 'user' as default.
+        Returns the role set by RoleManagementMiddleware, or 'anonymous' as default.
 
         Args:
             request: The Django HttpRequest object
 
         Returns:
-            str: The role name ('user', 'staff', or 'superuser')
+            str: The role name ('anonymous', 'user', 'staff', or 'superuser')
         """
         # Get role from request (set by RoleManagementMiddleware)
-        return getattr(request, 'user_role', 'user')
+        return getattr(request, 'user_role', 'anonymous')
 
     def get_user_id(self, request):
         """
