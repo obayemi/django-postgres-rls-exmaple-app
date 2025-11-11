@@ -906,27 +906,36 @@ class TestContextManager(TestCase):
     def test_context_manager_basic_usage(self, mock_connection):
         """Test basic context manager usage."""
         mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_cursor.__exit__ = MagicMock(return_value=False)
         mock_connection.cursor.return_value = mock_cursor
-        mock_connection.in_atomic_block = True
+        mock_connection.in_atomic_block = False
+        mock_connection.settings_dict = {'USER': 'test_user'}
 
-        # Mock the fetchone to return a role name and user_id
+        # Mock the fetchone to return the database user (not an app role)
         mock_cursor.fetchone.return_value = ['test_user']
 
         with rls_role('app_user'):
             pass
 
-        # Verify role was set and restored
+        # Verify role was set (no manual restoration - transaction handles it)
         calls = [str(call) for call in mock_cursor.execute.call_args_list]
-        # Should have calls to get current role, set role, and restore role
+        # Should have call to get current role and set role
+        assert any('current_user' in call for call in calls)
         assert any('SET LOCAL ROLE' in call and 'app_user' in call for call in calls)
-        # Should restore to previous role (not RESET)
-        assert len([c for c in calls if 'SET LOCAL ROLE' in c]) >= 2  # Set and restore
 
     @patch('django_postgres_rls.middleware.connection')
     def test_context_manager_with_user_id(self, mock_connection):
         """Test context manager with user ID."""
         mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_cursor.__exit__ = MagicMock(return_value=False)
         mock_connection.cursor.return_value = mock_cursor
+        mock_connection.in_atomic_block = False
+        mock_connection.settings_dict = {'USER': 'test_user'}
+
+        # Mock fetchone to return the database user
+        mock_cursor.fetchone.return_value = ['test_user']
 
         with rls_role('app_user', user_id=123):
             pass
@@ -938,6 +947,16 @@ class TestContextManager(TestCase):
     @patch('django_postgres_rls.middleware.connection')
     def test_context_manager_with_validation(self, mock_connection):
         """Test context manager with role validation."""
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_cursor.__exit__ = MagicMock(return_value=False)
+        mock_connection.cursor.return_value = mock_cursor
+        mock_connection.in_atomic_block = False
+        mock_connection.settings_dict = {'USER': 'test_user'}
+
+        # Mock fetchone to return the database user
+        mock_cursor.fetchone.return_value = ['test_user']
+
         valid_roles = {'app_user', 'app_staff'}
 
         with rls_role('app_user', valid_roles=valid_roles):
@@ -958,26 +977,35 @@ class TestContextManager(TestCase):
     def test_context_manager_resets_on_exception(self, mock_connection):
         """Test that context manager resets role even on exception."""
         mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_cursor.__exit__ = MagicMock(return_value=False)
         mock_connection.cursor.return_value = mock_cursor
-        mock_connection.in_atomic_block = True
+        mock_connection.in_atomic_block = False
+        mock_connection.settings_dict = {'USER': 'test_user'}
 
-        # Mock the fetchone to return a role name
+        # Mock the fetchone to return the database user
         mock_cursor.fetchone.return_value = ['test_user']
 
         with pytest.raises(RuntimeError):
             with rls_role('app_user'):
                 raise RuntimeError("Test error")
 
-        # Verify role was still restored (not RESET)
+        # Verify role was set (transaction rollback will restore it automatically)
         calls = [str(call) for call in mock_cursor.execute.call_args_list]
-        # Should have calls to set and restore role
-        assert len([c for c in calls if 'SET LOCAL ROLE' in c]) >= 2  # Set and restore
+        assert any('SET LOCAL ROLE' in call and 'app_user' in call for call in calls)
 
     @patch('django_postgres_rls.middleware.connection')
     def test_context_manager_custom_session_variable(self, mock_connection):
         """Test context manager with custom session variable."""
         mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_cursor.__exit__ = MagicMock(return_value=False)
         mock_connection.cursor.return_value = mock_cursor
+        mock_connection.in_atomic_block = False
+        mock_connection.settings_dict = {'USER': 'test_user'}
+
+        # Mock fetchone to return the database user
+        mock_cursor.fetchone.return_value = ['test_user']
 
         with rls_role('app_user', user_id=123, session_uid_variable='custom.uid'):
             pass
@@ -990,7 +1018,14 @@ class TestContextManager(TestCase):
         """Test that context manager sanitizes user IDs."""
         with patch('django_postgres_rls.middleware.connection') as mock_connection:
             mock_cursor = MagicMock()
+            mock_cursor.__enter__ = MagicMock(return_value=mock_cursor)
+            mock_cursor.__exit__ = MagicMock(return_value=False)
             mock_connection.cursor.return_value = mock_cursor
+            mock_connection.in_atomic_block = False
+            mock_connection.settings_dict = {'USER': 'test_user'}
+
+            # Mock fetchone to return the database user
+            mock_cursor.fetchone.return_value = ['test_user']
 
             # User ID with special characters
             with rls_role('app_user', user_id="123'; DROP TABLE users; --"):

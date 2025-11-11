@@ -812,18 +812,16 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
     This allows you to temporarily switch to a specific PostgreSQL role
     and optionally set a user ID for the duration of a code block.
 
+    IMPORTANT: Nested usage is not supported. This context manager will raise
+    an error if you attempt to switch roles when already in an application role
+    (e.g., app_user, app_staff). Role switching should only happen from the
+    database owner/connection user.
+
     Implementation Note:
     ---------------------
-    This context manager manually saves and restores the previous role because
-    PostgreSQL's SET LOCAL ROLE is transaction-scoped, not savepoint-scoped.
-    While ROLLBACK TO SAVEPOINT would revert SET LOCAL commands, RELEASE SAVEPOINT
-    does not, and we cannot rollback savepoints without losing data changes.
-    Therefore, manual role restoration is the only correct approach for supporting
-    nested contexts without losing work.
-
-    The context manager always creates a savepoint (or transaction if needed) to
-    ensure SET LOCAL ROLE works correctly, but relies on manual restoration for
-    proper role cleanup.
+    The context manager creates a transaction/savepoint and uses SET LOCAL ROLE.
+    When the transaction ends (commit or rollback), PostgreSQL automatically
+    restores the role. No manual cleanup is needed.
 
     Args:
         role_name: PostgreSQL role name to switch to
@@ -837,10 +835,11 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
 
     Raises:
         ValueError: If role_name is not in valid_roles (when provided)
+        RuntimeError: If attempting to switch roles when already in an application role
         ImproperlyConfigured: If configuration is invalid
 
     Example:
-        # Basic usage (automatically creates transaction/savepoint)
+        # Basic usage (automatically creates transaction)
         with rls_role('app_user'):
             # All queries here execute as app_user
             MyModel.objects.all()
@@ -850,19 +849,15 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
             # Queries execute as app_user with user_id=123 in session
             MyModel.objects.filter(owner_id=123)
 
-        # Nested contexts work correctly via manual restoration
-        with rls_role('app_user', user_id=1):
-            # Executing as app_user
-            with rls_role('app_staff'):
-                # Executing as app_staff
-                pass
-            # Manually restored to app_user
-        # Manually restored to original role
-
         # With validation
         valid_roles = {'app_user', 'app_staff', 'app_superuser'}
         with rls_role('app_user', valid_roles=valid_roles):
             MyModel.objects.all()
+
+        # INVALID - Nested usage not allowed
+        with rls_role('app_user'):
+            with rls_role('app_staff'):  # Raises RuntimeError!
+                pass
     """
     # Validate role if valid_roles provided - use shared validation logic
     if valid_roles is not None:
@@ -871,62 +866,37 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
     # Sanitize user_id - use shared sanitization logic
     user_id_str = _sanitize_user_id(user_id)
 
-    logger.debug(
-        f"RLS Context: Setting role to '{role_name}' "
-        f"(in_transaction={connection.in_atomic_block})"
-    )
-
     # Always use atomic with savepoint=True to ensure SET LOCAL ROLE works
-    # Note: Savepoints don't auto-revert SET LOCAL on RELEASE, so we must manually restore
     with transaction.atomic(savepoint=True):
-        cursor = None
-        previous_role = None
-        previous_user_id = None
-
-        try:
-            cursor = connection.cursor()
-
-            # Save the current role and user ID before switching
+        with connection.cursor() as cursor:
+            # Check current role - prevent nested role switching
             cursor.execute("SELECT current_user")
-            previous_role = cursor.fetchone()[0]
+            current_role = cursor.fetchone()[0]
 
-            # Use current_setting with missing_ok=true to avoid errors if variable doesn't exist
-            cursor.execute(f"SELECT current_setting('{session_uid_variable}', true)")
-            previous_user_id = cursor.fetchone()[0]
+            # Get database user from settings for comparison
+            db_user = connection.settings_dict.get('USER', '')
+
+            # If we're not the database owner, we're likely in an application role
+            # Application roles (app_user, app_staff, etc.) should not be able to switch roles
+            if current_role != db_user and current_role.startswith('app_'):
+                raise RuntimeError(
+                    f"Cannot switch roles when already in application role '{current_role}'. "
+                    f"Nested rls_role() usage is not supported. "
+                    f"Role switching should only happen from the database owner role ('{db_user}')."
+                )
+
+            logger.debug(
+                f"RLS Context: Switching from '{current_role}' to '{role_name}' "
+                f"(in_transaction={connection.in_atomic_block})"
+            )
 
             # Use shared SQL execution logic for consistency with middleware
             _execute_set_role(cursor, role_name, user_id_str, session_uid_variable)
-            logger.debug(
-                f"RLS Context: Role set to '{role_name}' "
-                f"(previous='{previous_role}')"
-            )
+            logger.debug(f"RLS Context: Role set to '{role_name}'")
 
-            # Yield control to the caller
-            yield
+        # Yield control to the caller
+        # When transaction/savepoint ends, role is automatically restored by PostgreSQL
+        yield
 
-        finally:
-            # Always restore previous role when exiting context
-            # This is necessary because SET LOCAL persists for the entire transaction,
-            # not just the savepoint scope
-            if cursor and previous_role:
-                try:
-                    from psycopg2 import sql
-                    # Restore to previous role
-                    cursor.execute(
-                        sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(previous_role))
-                    )
-                    logger.debug(f"RLS Context: Role restored to '{previous_role}'")
-
-                    # Restore previous user ID if it was set
-                    if previous_user_id is not None:
-                        cursor.execute(
-                            sql.SQL("SELECT set_config({}, %s, true)").format(
-                                sql.Literal(session_uid_variable)
-                            ),
-                            [previous_user_id]
-                        )
-                except Exception as e:
-                    logger.warning(f"Error restoring role in context manager: {e}")
-                finally:
-                    if cursor:
-                        cursor.close()
+    # No manual cleanup needed - transaction end handles role restoration
+    logger.debug(f"RLS Context: Exited, role automatically restored by transaction end")

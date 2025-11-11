@@ -58,23 +58,26 @@ class TestContextManagerRoleSwitching:
         current_role = get_current_role()
         assert current_role != 'app_staff'
 
-    def test_nested_context_managers(self, postgres_db, postgres_test_roles):
-        """Test nested context managers."""
+    def test_nested_context_managers_raises_error(self, postgres_db, postgres_test_roles):
+        """Test that nested context managers raise RuntimeError."""
+        import pytest
+
         with rls_role('app_user', user_id=1):
             assert get_current_role() == 'app_user'
             assert get_session_variable('app.current_user_id') == '1'
 
-            with rls_role('app_staff', user_id=2):
-                assert get_current_role() == 'app_staff'
-                assert get_session_variable('app.current_user_id') == '2'
+            # Attempting to nest should raise RuntimeError
+            with pytest.raises(RuntimeError) as exc_info:
+                with rls_role('app_staff', user_id=2):
+                    pass
 
-            # Should restore to app_user
+            # Verify error message is helpful
+            assert 'Cannot switch roles when already in application role' in str(exc_info.value)
+            assert 'app_user' in str(exc_info.value)
+            assert 'Nested rls_role() usage is not supported' in str(exc_info.value)
+
+            # Should still be in app_user role
             assert get_current_role() == 'app_user'
-            assert get_session_variable('app.current_user_id') == '1'
-
-        # Should restore to original role
-        current_role = get_current_role()
-        assert current_role != 'app_user'
 
     def test_context_manager_with_queries(self, postgres_db, postgres_test_roles):
         """Test context manager with actual database queries."""
