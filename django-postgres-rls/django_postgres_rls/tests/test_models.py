@@ -47,23 +47,23 @@ class TestRlsPolicy(TestCase):
         policy = RlsPolicy(using='true')
 
         assert policy.using == 'true'
-        assert policy.to is None
-        assert policy.for_ == PolicyCommand.ALL
+        assert policy.role_name is None
+        assert policy.command == PolicyCommand.ALL
         assert policy.mode is None
         assert policy.with_check is None
 
     def test_create_policy_with_all_fields(self):
         """Test creating policy with all fields specified."""
         policy = RlsPolicy(
-            to='app_user',
-            for_=PolicyCommand.SELECT,
+            role_name='app_user',
+            command=PolicyCommand.SELECT,
             using='owner_id = 1',
             mode=PolicyMode.PERMISSIVE,
             with_check='status = \'draft\''
         )
 
-        assert policy.to == 'app_user'
-        assert policy.for_ == PolicyCommand.SELECT
+        assert policy.role_name == 'app_user'
+        assert policy.command == PolicyCommand.SELECT
         assert policy.using == 'owner_id = 1'
         assert policy.mode == PolicyMode.PERMISSIVE
         assert policy.with_check == 'status = \'draft\''
@@ -72,8 +72,8 @@ class TestRlsPolicy(TestCase):
         """Test creating policy with Django Q object."""
         q_obj = Q(is_public=True)
         policy = RlsPolicy(
-            to='app_user',
-            for_=PolicyCommand.SELECT,
+            role_name='app_user',
+            command=PolicyCommand.SELECT,
             using=q_obj
         )
 
@@ -84,8 +84,8 @@ class TestRlsPolicy(TestCase):
         """Test creating policy with complex Django Q object."""
         q_obj = Q(is_public=True) | Q(owner_id=F('current_user_id'))
         policy = RlsPolicy(
-            to='app_user',
-            for_=PolicyCommand.SELECT,
+            role_name='app_user',
+            command=PolicyCommand.SELECT,
             using=q_obj
         )
 
@@ -96,7 +96,7 @@ class TestRlsPolicy(TestCase):
         with pytest.raises(ValueError, match="Invalid policy command"):
             RlsPolicy(
                 using='true',
-                for_='INVALID_COMMAND'
+                command='INVALID_COMMAND'
             )
 
     def test_invalid_policy_mode(self):
@@ -111,8 +111,8 @@ class TestRlsPolicy(TestCase):
         """Test all valid commands are accepted."""
         for cmd in [PolicyCommand.ALL, PolicyCommand.SELECT, PolicyCommand.INSERT,
                     PolicyCommand.UPDATE, PolicyCommand.DELETE]:
-            policy = RlsPolicy(using='true', for_=cmd)
-            assert policy.for_ == cmd
+            policy = RlsPolicy(using='true', command=cmd)
+            assert policy.command == cmd
 
     def test_valid_modes(self):
         """Test all valid modes are accepted."""
@@ -135,13 +135,13 @@ class TestRLSModel(TestCase):
             # Use class attribute instead of Meta (Django 5.2+ compatible)
             rls_policies = [
                 RlsPolicy(
-                    to='app_user',
-                    for_=PolicyCommand.SELECT,
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
                     using="owner_id = current_setting('app.current_user_id')::int"
                 ),
                 RlsPolicy(
-                    to='app_staff',
-                    for_=PolicyCommand.ALL,
+                    role_name='app_staff',
+                    command=PolicyCommand.ALL,
                     using='true'
                 ),
             ]
@@ -167,8 +167,8 @@ class TestRLSModel(TestCase):
 
         assert len(policies) == 2
         assert all(isinstance(p, RlsPolicy) for p in policies)
-        assert policies[0].to == 'app_user'
-        assert policies[1].to == 'app_staff'
+        assert policies[0].role_name == 'app_user'
+        assert policies[1].role_name == 'app_staff'
 
     def test_get_rls_policies_empty(self):
         """Test get_rls_policies returns empty list when no policies."""
@@ -211,8 +211,8 @@ class TestRLSModel(TestCase):
             # Use class attribute instead of Meta (Django 5.2+ compatible)
             rls_policies = [
                 RlsPolicy(
-                    to='app_user',
-                    for_=PolicyCommand.SELECT,
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
                     using='true',
                     mode=PolicyMode.RESTRICTIVE
                 ),
@@ -234,8 +234,8 @@ class TestRLSModel(TestCase):
             # Use class attribute instead of Meta (Django 5.2+ compatible)
             rls_policies = [
                 RlsPolicy(
-                    to='app_user',
-                    for_=PolicyCommand.INSERT,
+                    role_name='app_user',
+                    command=PolicyCommand.INSERT,
                     using='true',
                     with_check="owner_id = current_setting('app.current_user_id')::int"
                 ),
@@ -258,7 +258,7 @@ class TestRLSModel(TestCase):
             # Use class attribute instead of Meta (Django 5.2+ compatible)
             rls_policies = [
                 RlsPolicy(
-                    for_=PolicyCommand.SELECT,
+                    command=PolicyCommand.SELECT,
                     using='true'
                 ),
             ]
@@ -295,10 +295,10 @@ class TestRLSModel(TestCase):
 
             # Use class attribute instead of Meta (Django 5.2+ compatible)
             rls_policies = [
-                RlsPolicy(to='app_user', for_=PolicyCommand.SELECT, using='true'),
-                RlsPolicy(to='app_user', for_=PolicyCommand.INSERT, using='true'),
-                RlsPolicy(to='app_user', for_=PolicyCommand.UPDATE, using='true'),
-                RlsPolicy(to='app_user', for_=PolicyCommand.DELETE, using='false'),
+                RlsPolicy(role_name='app_user', command=PolicyCommand.SELECT, using='true'),
+                RlsPolicy(role_name='app_user', command=PolicyCommand.INSERT, using='true'),
+                RlsPolicy(role_name='app_user', command=PolicyCommand.UPDATE, using='true'),
+                RlsPolicy(role_name='app_user', command=PolicyCommand.DELETE, using='false'),
             ]
 
             class Meta:
@@ -380,8 +380,8 @@ class TestQObjectToSQL(TestCase):
             # Use class attribute instead of Meta (Django 5.2+ compatible)
             rls_policies = [
                 RlsPolicy(
-                    to='app_user',
-                    for_=PolicyCommand.SELECT,
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
                     using=Q(is_public=True)
                 ),
             ]
@@ -415,7 +415,7 @@ class TestPolicyEdgeCases(TestCase):
 
             # Use class attribute instead of Meta (Django 5.2+ compatible)
             rls_policies = [
-                RlsPolicy(to='app_user', using='true'),
+                RlsPolicy(role_name='app_user', using='true'),
             ]
 
             class Meta:
@@ -431,7 +431,7 @@ class TestPolicyEdgeCases(TestCase):
     def test_model_with_many_policies(self):
         """Test model with many policies."""
         policies_list = [
-            RlsPolicy(to=f'role_{i}', using='true')
+            RlsPolicy(role_name=f'role_{i}', using='true')
             for i in range(10)
         ]
 
@@ -459,8 +459,8 @@ class TestPolicyEdgeCases(TestCase):
             # Use class attribute instead of Meta (Django 5.2+ compatible)
             rls_policies = [
                 RlsPolicy(
-                    to='app_user',
-                    for_=PolicyCommand.SELECT,
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
                     using='true',
                     mode=PolicyMode.PERMISSIVE
                 ),

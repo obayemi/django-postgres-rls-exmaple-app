@@ -10,6 +10,7 @@ A Django middleware package for implementing PostgreSQL Row-Level Security using
 - **Transaction-Scoped**: Role changes are scoped to the current transaction using `SET LOCAL ROLE`
 - **Startup Role Validation**: Validates configured roles exist in PostgreSQL on first request
 - **Declarative Policy Definition**: Define RLS policies in your Django models using the `RLSModel` mixin
+- **Many-to-Many Support**: `RlsManyToManyField` automatically applies RLS policies to through tables
 - **Migration Generation**: Automatically generate migration code for RLS policies
 - **Auto-Apply on Migrate**: Optionally apply RLS policies automatically after migrations
 - **Customizable**: Override `extract_role()` to implement your own role extraction logic
@@ -251,21 +252,21 @@ class Document(RLSModel, models.Model):
         rls_policies = [
             # Users can see public documents or their own documents
             RlsPolicy(
-                to='app_user',
-                for_=PolicyCommand.SELECT,
+                role_name='app_user',
+                command=PolicyCommand.SELECT,
                 using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
             ),
             # Users can only insert documents with themselves as owner
             RlsPolicy(
-                to='app_user',
-                for_=PolicyCommand.INSERT,
+                role_name='app_user',
+                command=PolicyCommand.INSERT,
                 using='true',
                 with_check="owner_id = current_setting('app.current_user_id')::int"
             ),
             # Staff can see all documents
             RlsPolicy(
-                to='app_staff',
-                for_=PolicyCommand.ALL,
+                role_name='app_staff',
+                command=PolicyCommand.ALL,
                 using='true'
             ),
         ]
@@ -377,38 +378,38 @@ from django.db.models import Q, F
 
 # Simple owner-based policy
 RlsPolicy(
-    to='app_user',
-    for_=PolicyCommand.SELECT,
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
     using="owner_id = current_setting('app.current_user_id')::int"
 )
 
 # Using Django Q objects
 RlsPolicy(
-    to='app_user',
-    for_=PolicyCommand.SELECT,
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
     using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
 )
 
 # Different USING and WITH CHECK
 RlsPolicy(
-    to='app_user',
-    for_=PolicyCommand.UPDATE,
+    role_name='app_user',
+    command=PolicyCommand.UPDATE,
     using=Q(owner_id=F('current_user_id')),  # Can only update own rows
     with_check=Q(owner_id=F('current_user_id')) & Q(status='draft')  # Can only set to draft
 )
 
 # Restrictive policy (must pass)
 RlsPolicy(
-    to='app_user',
-    for_=PolicyCommand.SELECT,
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
     using=Q(is_active=True),
     mode=PolicyMode.RESTRICTIVE  # Must be active
 )
 
 # Permissive policy (OR alternative)
 RlsPolicy(
-    to='app_user',
-    for_=PolicyCommand.SELECT,
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
     using=Q(owner_id=F('current_user_id')),
     mode=PolicyMode.PERMISSIVE  # OR can be owner
 )
@@ -549,7 +550,7 @@ Then update your RLS policies to reference the new variable:
 
 ```python
 RlsPolicy(
-    to='app_user',
+    role_name='app_user',
     using="owner_id = current_setting('myapp.user_id')::int"
 )
 ```
@@ -658,6 +659,109 @@ class Command(BaseCommand):
             # Run with staff privileges
             self.process_data()
 ```
+
+### Many-to-Many Relationships with RLS
+
+Django's many-to-many relationships create intermediate "through" tables that also need RLS policies. Use `RlsManyToManyField` to automatically apply policies to these through tables:
+
+```python
+from django.db import models
+from django.db.models import Q, F
+from django_postgres_rls import RlsPolicy, RlsManyToManyField, PolicyCommand, RLSModel
+
+class Document(RLSModel, models.Model):
+    title = models.CharField(max_length=200)
+    owner_id = models.IntegerField()
+
+    # Many-to-many with RLS on the through table
+    collaborators = RlsManyToManyField(
+        'User',
+        rls_policies=[
+            RlsPolicy(
+                role_name='app_user',
+                command=PolicyCommand.ALL,
+                # Users can only see collaborations for documents they own or collaborate on
+                using=Q(document__owner_id=F('current_user_id')) | Q(user_id=F('current_user_id'))
+            ),
+            RlsPolicy(
+                role_name='app_staff',
+                command=PolicyCommand.ALL,
+                using="true"  # Staff can see all collaborations
+            ),
+        ],
+        related_name='collaborated_documents'
+    )
+
+    class Meta:
+        rls_policies = [
+            RlsPolicy(
+                role_name='app_user',
+                command=PolicyCommand.ALL,
+                using=Q(owner_id=F('current_user_id'))
+            ),
+        ]
+```
+
+The `rls_policies` parameter on `RlsManyToManyField` applies policies to the auto-generated through table (`Document_collaborators` in this example).
+
+**With Explicit Through Models:**
+
+```python
+class DocumentCollaborator(models.Model):
+    """Explicit through model for document collaborations."""
+    document = models.ForeignKey(Document, on_delete=models.CASCADE)
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    role = models.CharField(max_length=50)  # e.g., 'viewer', 'editor'
+    added_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'document_collaborators'
+        unique_together = ['document', 'user']
+
+class Document(RLSModel, models.Model):
+    title = models.CharField(max_length=200)
+    owner_id = models.IntegerField()
+
+    collaborators = RlsManyToManyField(
+        'User',
+        through='DocumentCollaborator',
+        rls_policies=[
+            RlsPolicy(
+                role_name='app_user',
+                command=PolicyCommand.SELECT,
+                using=Q(document__owner_id=F('current_user_id')) | Q(user_id=F('current_user_id'))
+            ),
+            RlsPolicy(
+                role_name='app_user',
+                command=PolicyCommand.INSERT,
+                # Users can only add collaborators to their own documents
+                with_check=Q(document__owner_id=F('current_user_id'))
+            ),
+        ],
+    )
+
+    class Meta:
+        rls_policies = [
+            RlsPolicy(
+                role_name='app_user',
+                command=PolicyCommand.ALL,
+                using=Q(owner_id=F('current_user_id'))
+            ),
+        ]
+```
+
+The policies will be applied to the `DocumentCollaborator` through model automatically.
+
+**Generating Migrations:**
+
+After defining your many-to-many field with RLS policies:
+
+```bash
+python manage.py makemigrations
+python manage.py migrate
+```
+
+The policies will be applied to the through table during migration, ensuring proper row-level security on many-to-many relationships.
 
 ### Architecture: Shared Core Logic
 

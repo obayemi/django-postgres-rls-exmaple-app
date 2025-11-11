@@ -19,6 +19,9 @@ def __getattr__(name):
     elif name == "RlsUser":
         from .models import RlsUser
         return RlsUser
+    elif name == "RlsManyToManyField":
+        from .models import RlsManyToManyField
+        return RlsManyToManyField
     elif name == "RlsPolicy":
         from .models import RlsPolicy
         return RlsPolicy
@@ -74,6 +77,7 @@ __all__ = [
     "RLSModel",
     "RlsUser",
     "RlsPolicy",
+    "RlsManyToManyField",
     "PolicyCommand",
     "PolicyMode",
     # Migration utilities

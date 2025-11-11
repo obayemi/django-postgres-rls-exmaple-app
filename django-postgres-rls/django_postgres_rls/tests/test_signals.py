@@ -178,7 +178,7 @@ class TestAutoApplyRLSPolicies(TestCase):
         """Test signal handler with registered model."""
         class TestModel(RLSModel, models.Model):
             rls_policies = [
-                RlsPolicy(to='app_user', using='true'),
+                RlsPolicy(role_name='app_user', using='true'),
             ]
 
             class Meta:
@@ -206,7 +206,7 @@ class TestAutoApplyRLSPolicies(TestCase):
         """Test signal handler with model from different app."""
         class TestModel(RLSModel, models.Model):
             rls_policies = [
-                RlsPolicy(to='app_user', using='true'),
+                RlsPolicy(role_name='app_user', using='true'),
             ]
 
             class Meta:
@@ -251,13 +251,13 @@ class TestAutoApplyRLSPolicies(TestCase):
     def test_auto_apply_multiple_models(self, mock_apply):
         """Test signal handler with multiple registered models."""
         class TestModel1(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
 
         class TestModel2(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_staff', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_staff', using='true')]
 
             class Meta:
                 app_label = 'test_app'
@@ -284,7 +284,7 @@ class TestAutoApplyRLSPolicies(TestCase):
     def test_auto_apply_handles_errors(self, mock_logger, mock_apply):
         """Test signal handler handles errors gracefully."""
         class TestModel(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
@@ -310,7 +310,7 @@ class TestAutoApplyRLSPolicies(TestCase):
     def test_auto_apply_verbosity_levels(self, mock_apply):
         """Test signal handler with different verbosity levels."""
         class TestModel(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
@@ -343,7 +343,7 @@ class TestSetupRLSForApp(TestCase):
         """Test basic app setup."""
         # Create mock models
         class TestModel1(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
@@ -390,7 +390,7 @@ class TestSetupRLSForApp(TestCase):
     def test_setup_rls_for_app_handles_errors(self, mock_logger, mock_apply, mock_get_app):
         """Test setup handles errors gracefully."""
         class TestModel(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
@@ -415,7 +415,7 @@ class TestSetupRLSForModel(TestCase):
     def test_setup_rls_for_model_basic(self, mock_apply):
         """Test basic model setup."""
         class TestModel(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
@@ -445,7 +445,7 @@ class TestSetupRLSForModel(TestCase):
     def test_setup_rls_for_model_handles_errors(self, mock_logger, mock_apply):
         """Test setup handles errors."""
         class TestModel(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
@@ -463,7 +463,7 @@ class TestSetupRLSForModel(TestCase):
     def test_setup_rls_for_model_verbosity_levels(self, mock_apply):
         """Test setup with different verbosity levels."""
         class TestModel(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
@@ -494,7 +494,7 @@ class TestIntegration(TestCase):
         """Test full workflow: register model and auto-apply on migrate."""
         @register_rls_model
         class TestModel(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
@@ -522,13 +522,13 @@ class TestIntegration(TestCase):
     def test_setup_multiple_models_in_app(self, mock_apply, mock_get_app):
         """Test setting up multiple models in the same app."""
         class TestModel1(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_user', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_user', using='true')]
 
             class Meta:
                 app_label = 'test_app'
 
         class TestModel2(RLSModel, models.Model):
-            rls_policies = [RlsPolicy(to='app_staff', using='true')]
+            rls_policies = [RlsPolicy(role_name='app_staff', using='true')]
 
             class Meta:
                 app_label = 'test_app'

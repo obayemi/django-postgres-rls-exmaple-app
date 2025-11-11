@@ -16,7 +16,8 @@
       "Bash(jj diff:*)",
       "Bash(jj log:*)",
       "Bash(jj describe:*)",
-      "Bash(jj status:*)"
+      "Bash(jj status:*)",
+      "Bash(jj commit:*)"
     ],
     "deny": [],
     "ask": []

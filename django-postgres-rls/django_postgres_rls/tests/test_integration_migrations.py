@@ -43,8 +43,8 @@ class TestMigrationOperations:
                 db_table = 'test_apply_policies'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_user',
+                        command=PolicyCommand.SELECT,
                         using='true'
                     ),
                 ]
@@ -78,8 +78,8 @@ class TestMigrationOperations:
                 db_table = 'test_drop_policies'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_user',
+                        command=PolicyCommand.SELECT,
                         using='true'
                     ),
                 ]
@@ -116,8 +116,8 @@ class TestMigrationOperations:
                 db_table = 'test_idempotent'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_user',
+                        command=PolicyCommand.SELECT,
                         using='true'
                     ),
                 ]
@@ -152,8 +152,8 @@ class TestMigrationOperations:
                 db_table = 'test_q_objects'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_user',
+                        command=PolicyCommand.SELECT,
                         using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
                     ),
                 ]
@@ -188,13 +188,13 @@ class TestMigrationOperations:
                 db_table = 'test_multi_role'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_user',
+                        command=PolicyCommand.SELECT,
                         using='owner_id = 1'
                     ),
                     RlsPolicy(
-                        to='app_staff',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_staff',
+                        command=PolicyCommand.SELECT,
                         using='true'
                     ),
                 ]
@@ -227,8 +227,8 @@ class TestMigrationOperations:
                 db_table = 'test_all_commands'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_staff',
-                        for_=PolicyCommand.ALL,
+                        role_name='app_staff',
+                        command=PolicyCommand.ALL,
                         using='true'
                     ),
                 ]
@@ -263,8 +263,8 @@ class TestMigrationOperations:
                 db_table = 'test_with_check'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.UPDATE,
+                        role_name='app_user',
+                        command=PolicyCommand.UPDATE,
                         using="owner_id = 1",
                         with_check="status = 'draft'"
                     ),
@@ -299,8 +299,8 @@ class TestMigrationOperations:
                 db_table = 'test_restrictive_mode'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_user',
+                        command=PolicyCommand.SELECT,
                         using='is_active = true',
                         mode=PolicyMode.RESTRICTIVE
                     ),
@@ -335,8 +335,8 @@ class TestMigrationOperations:
                 db_table = 'test_force_rls'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_user',
+                        command=PolicyCommand.SELECT,
                         using='true'
                     ),
                 ]
@@ -374,8 +374,8 @@ class TestMigrationOperations:
                 db_table = 'test_policy_names_1'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_user',
+                        command=PolicyCommand.SELECT,
                         using='true'
                     ),
                 ]
@@ -388,8 +388,8 @@ class TestMigrationOperations:
                 db_table = 'test_policy_names_2'
                 rls_policies = [
                     RlsPolicy(
-                        to='app_user',
-                        for_=PolicyCommand.SELECT,
+                        role_name='app_user',
+                        command=PolicyCommand.SELECT,
                         using='true'
                     ),
                 ]

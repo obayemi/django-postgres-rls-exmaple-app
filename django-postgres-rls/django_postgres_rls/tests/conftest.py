@@ -243,14 +243,14 @@ def integration_test_models(postgres_db, postgres_test_roles):
             rls_policies = [
                 # Users can see public documents or their own
                 RlsPolicy(
-                    to='app_user',
-                    for_=PolicyCommand.SELECT,
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
                     using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
                 ),
                 # Staff can see all
                 RlsPolicy(
-                    to='app_staff',
-                    for_=PolicyCommand.ALL,
+                    role_name='app_staff',
+                    command=PolicyCommand.ALL,
                     using='true'
                 ),
             ]

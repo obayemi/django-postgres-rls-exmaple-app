@@ -89,14 +89,16 @@ class RlsPolicy:
     attached to a Django model via the Meta.rls_policies attribute.
 
     Args:
-        to: PostgreSQL role name (optional). If not specified, the policy
+        role_name: PostgreSQL role name (optional). If not specified, the policy
             applies to PUBLIC (all roles).
-        for_: Policy command (ALL, SELECT, INSERT, UPDATE, DELETE).
+        command: Policy command (ALL, SELECT, INSERT, UPDATE, DELETE).
             Defaults to PolicyCommand.ALL.
         using: USING clause expression. Can be either:
             - A Django Q object (will be converted to SQL WHERE clause)
             - A raw SQL string expression
             This defines which rows are visible/accessible.
+        name: Custom policy name (optional). If not specified, a name will be
+            auto-generated based on the table name and policy index.
         mode: Policy mode (RESTRICTIVE or PERMISSIVE). Optional.
             - RESTRICTIVE: Row must pass all RESTRICTIVE policies
             - PERMISSIVE: Row must pass at least one PERMISSIVE policy
@@ -108,27 +110,29 @@ class RlsPolicy:
 
     Example:
         RlsPolicy(
-            to='app_user',
-            for_=PolicyCommand.SELECT,
+            role_name='app_user',
+            command=PolicyCommand.SELECT,
             using=Q(owner_id=F('current_user_id'))
         )
 
         RlsPolicy(
-            to='app_user',
-            for_=PolicyCommand.INSERT,
+            role_name='app_user',
+            command=PolicyCommand.INSERT,
+            name='user_insert_own_documents',
             using='true',
             with_check="owner_id = current_setting('app.current_user_id')::int"
         )
     """
     using: Optional[Union[Q, str]] = None
-    to: Optional[str] = None
-    for_: str = PolicyCommand.ALL
+    role_name: Optional[str] = None
+    command: str = PolicyCommand.ALL
+    name: Optional[str] = None
     mode: Optional[str] = None
     with_check: Optional[Union[Q, str]] = None
 
     def __post_init__(self):
         """Validate policy configuration."""
-        # Validate for_ is a valid command
+        # Validate command is valid
         valid_commands = {
             PolicyCommand.ALL,
             PolicyCommand.SELECT,
@@ -136,9 +140,9 @@ class RlsPolicy:
             PolicyCommand.UPDATE,
             PolicyCommand.DELETE
         }
-        if self.for_ not in valid_commands:
+        if self.command not in valid_commands:
             raise ValueError(
-                f"Invalid policy command '{self.for_}'. "
+                f"Invalid policy command '{self.command}'. "
                 f"Must be one of: {', '.join(valid_commands)}"
             )
 
@@ -170,27 +174,27 @@ class RLSModel(models.Model):
             rls_policies = [
                 # Users can only see their own documents or public ones
                 RlsPolicy(
-                    to='app_user',
-                    for_=PolicyCommand.SELECT,
+                    role_name='app_user',
+                    command=PolicyCommand.SELECT,
                     using=Q(owner_id=F('current_user_id')) | Q(is_public=True)
                 ),
                 # Users can only insert documents with themselves as owner
                 RlsPolicy(
-                    to='app_user',
-                    for_=PolicyCommand.INSERT,
+                    role_name='app_user',
+                    command=PolicyCommand.INSERT,
                     using='true',
                     with_check="owner_id = current_setting('app.current_user_id')::int"
                 ),
                 # Users can only update their own documents
                 RlsPolicy(
-                    to='app_user',
-                    for_=PolicyCommand.UPDATE,
+                    role_name='app_user',
+                    command=PolicyCommand.UPDATE,
                     using="owner_id = current_setting('app.current_user_id')::int"
                 ),
                 # Superusers can see all documents
                 RlsPolicy(
-                    to='app_superuser',
-                    for_=PolicyCommand.ALL,
+                    role_name='app_superuser',
+                    command=PolicyCommand.ALL,
                     using='true',
                     mode=PolicyMode.PERMISSIVE
                 )
@@ -302,8 +306,11 @@ class RLSModel(models.Model):
         sql_statements = []
 
         for idx, policy in enumerate(policies):
-            # Generate a unique policy name
-            policy_name = f"{policy_name_prefix}_policy_{idx}"
+            # Use custom policy name if provided, otherwise generate one
+            if policy.name:
+                policy_name = policy.name
+            else:
+                policy_name = f"{policy_name_prefix}_policy_{idx}"
 
             # Start building the CREATE POLICY statement
             sql_parts = [f"CREATE POLICY {policy_name}"]
@@ -314,11 +321,11 @@ class RLSModel(models.Model):
                 sql_parts.append(f"AS {policy.mode}")
 
             # Add command
-            sql_parts.append(f"FOR {policy.for_}")
+            sql_parts.append(f"FOR {policy.command}")
 
             # Add role if specified
-            if policy.to:
-                sql_parts.append(f"TO {policy.to}")
+            if policy.role_name:
+                sql_parts.append(f"TO {policy.role_name}")
             else:
                 sql_parts.append("TO PUBLIC")
 
@@ -343,3 +350,156 @@ class RLSModel(models.Model):
             sql_statements.append(sql_statement)
 
         return sql_statements
+
+
+class RlsManyToManyField(models.ManyToManyField):
+    """
+    A ManyToManyField that accepts RLS policies for the through table.
+
+    This field extends Django's ManyToManyField to automatically apply RLS policies
+    to the intermediate (through) table created for many-to-many relationships.
+
+    Args:
+        to: The model this field relates to (same as ManyToManyField)
+        rls_policies: List of RlsPolicy objects to apply to the through table
+        **kwargs: All other ManyToManyField arguments (through, related_name, etc.)
+
+    Example:
+        from django.db import models
+        from django.db.models import Q, F
+        from django_postgres_rls import RlsPolicy, RlsManyToManyField, PolicyCommand
+
+        class Document(models.Model):
+            title = models.CharField(max_length=200)
+            owner_id = models.IntegerField()
+
+            # Many-to-many with RLS on the through table
+            collaborators = RlsManyToManyField(
+                'User',
+                rls_policies=[
+                    RlsPolicy(
+                        role_name='app_user',
+                        command=PolicyCommand.ALL,
+                        # User can only see collaborations for documents they own
+                        using=Q(document__owner_id=F('current_user_id'))
+                    ),
+                    RlsPolicy(
+                        role_name='app_staff',
+                        command=PolicyCommand.ALL,
+                        using="true"  # Staff can see all collaborations
+                    ),
+                ],
+                related_name='collaborated_documents'
+            )
+
+    The policies will be automatically applied to the auto-generated through table
+    (Document_collaborators in this example).
+
+    For explicit through models, you can still use this field and the policies
+    will be applied:
+
+        class DocumentCollaborator(models.Model):
+            document = models.ForeignKey(Document, on_delete=models.CASCADE)
+            user = models.ForeignKey(User, on_delete=models.CASCADE)
+            role = models.CharField(max_length=50)
+
+            class Meta:
+                db_table = 'document_collaborators'
+
+        class Document(models.Model):
+            collaborators = RlsManyToManyField(
+                'User',
+                through='DocumentCollaborator',
+                rls_policies=[...],
+            )
+    """
+
+    def __init__(self, to, rls_policies=None, **kwargs):
+        """
+        Initialize the RlsManyToManyField.
+
+        Args:
+            to: The model this field relates to
+            rls_policies: Optional list of RlsPolicy objects for the through table
+            **kwargs: All other ManyToManyField arguments
+        """
+        self.rls_policies = rls_policies or []
+        super().__init__(to, **kwargs)
+
+    def contribute_to_class(self, cls, name, **kwargs):
+        """
+        Hook into Django's model creation to attach policies to through model.
+
+        This method is called when the field is added to a model class. We use it
+        to attach the RLS policies to the through model after it's created.
+        """
+        super().contribute_to_class(cls, name, **kwargs)
+
+        # If no policies defined, nothing to do
+        if not self.rls_policies:
+            return
+
+        # Get the through model (may be auto-generated or explicit)
+        # We need to do this in a lazy way since the through model might not exist yet
+        def attach_policies_to_through():
+            """Attach RLS policies to the through model."""
+            # Get the remote field's through model
+            through_model = self.remote_field.through
+
+            # Add get_rls_policies method if not already present
+            if not hasattr(through_model, 'get_rls_policies'):
+                # Store policies on the model class
+                through_model._rls_policies = self.rls_policies
+
+                # Add the get_rls_policies method
+                @classmethod
+                def get_rls_policies(cls):
+                    """Return RLS policies for this through model."""
+                    return getattr(cls, '_rls_policies', [])
+
+                through_model.get_rls_policies = get_rls_policies
+
+                # Also add get_table_name if not present (from RLSModel)
+                if not hasattr(through_model, 'get_table_name'):
+                    @classmethod
+                    def get_table_name(cls):
+                        """Return the database table name for this model."""
+                        return cls._meta.db_table
+
+                    through_model.get_table_name = get_table_name
+
+        # Register a callback to run after models are ready
+        # We can't apply policies immediately because the through model might not be created yet
+        from django.apps import apps
+        from django.core.exceptions import AppRegistryNotReady
+
+        try:
+            # Try to attach immediately if app registry is ready
+            if apps.ready:
+                attach_policies_to_through()
+            else:
+                # Otherwise, register a callback
+                # Store the callback as an attribute so we can call it later
+                if not hasattr(cls, '_rls_m2m_callbacks'):
+                    cls._rls_m2m_callbacks = []
+                cls._rls_m2m_callbacks.append((name, attach_policies_to_through))
+        except AppRegistryNotReady:
+            # App registry not ready, store callback for later
+            if not hasattr(cls, '_rls_m2m_callbacks'):
+                cls._rls_m2m_callbacks = []
+            cls._rls_m2m_callbacks.append((name, attach_policies_to_through))
+
+    def deconstruct(self):
+        """
+        Deconstruct the field for migrations.
+
+        This method is called by Django's migration framework to serialize the field.
+        We need to include the rls_policies parameter.
+        """
+        name, path, args, kwargs = super().deconstruct()
+
+        # Add rls_policies to kwargs if present
+        if self.rls_policies:
+            kwargs['rls_policies'] = self.rls_policies
+
+        return name, path, args, kwargs

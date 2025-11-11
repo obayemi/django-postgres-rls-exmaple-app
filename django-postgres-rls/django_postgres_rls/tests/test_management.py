@@ -36,8 +36,8 @@ class TestGenerateRLSMigrationOperations(TestCase):
             name = models.CharField(max_length=100)
 
             rls_policies = [
-                RlsPolicy(to='app_user', for_=PolicyCommand.SELECT, using='true'),
-                RlsPolicy(to='app_staff', for_=PolicyCommand.ALL, using='true'),
+                RlsPolicy(role_name='app_user', command=PolicyCommand.SELECT, using='true'),
+                RlsPolicy(role_name='app_staff', command=PolicyCommand.ALL, using='true'),
             ]
 
             class Meta:
@@ -148,7 +148,7 @@ class TestGenerateRLSMigrationCode(TestCase):
             name = models.CharField(max_length=100)
 
             rls_policies = [
-                RlsPolicy(to='app_user', for_=PolicyCommand.SELECT, using='true'),
+                RlsPolicy(role_name='app_user', command=PolicyCommand.SELECT, using='true'),
             ]
 
             class Meta:
@@ -216,7 +216,7 @@ class TestCreateRLSPoliciesOperation(TestCase):
             name = models.CharField(max_length=100)
 
             rls_policies = [
-                RlsPolicy(to='app_user', using='true'),
+                RlsPolicy(role_name='app_user', using='true'),
             ]
 
             class Meta:
@@ -307,8 +307,8 @@ class TestApplyRLSPolicies(TestCase):
             name = models.CharField(max_length=100)
 
             rls_policies = [
-                RlsPolicy(to='app_user', using='true'),
-                RlsPolicy(to='app_staff', using='true'),
+                RlsPolicy(role_name='app_user', using='true'),
+                RlsPolicy(role_name='app_staff', using='true'),
             ]
 
             class Meta:
@@ -387,8 +387,8 @@ class TestDropRLSPolicies(TestCase):
             name = models.CharField(max_length=100)
 
             rls_policies = [
-                RlsPolicy(to='app_user', using='true'),
-                RlsPolicy(to='app_staff', using='true'),
+                RlsPolicy(role_name='app_user', using='true'),
+                RlsPolicy(role_name='app_staff', using='true'),
             ]
 
             class Meta:
