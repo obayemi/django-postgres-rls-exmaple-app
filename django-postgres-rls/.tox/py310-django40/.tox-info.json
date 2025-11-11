@@ -1,6 +1,0 @@
-{
-  "ToxEnv": {
-    "name": "py310-django40",
-    "type": "VirtualEnvRunner"
-  }
-}

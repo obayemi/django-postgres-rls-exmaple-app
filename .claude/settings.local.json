@@ -3,7 +3,10 @@
     "allow": [
       "Bash(uv run:*)",
       "Bash(uv add:*)",
-      "Bash(python manage.py makemigrations:*)"
+      "Bash(python manage.py makemigrations:*)",
+      "Bash(jj diff:*)",
+      "Bash(jj log:*)",
+      "Bash(jj describe:*)"
     ],
     "deny": [],
     "ask": []

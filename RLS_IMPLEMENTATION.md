@@ -1,27 +1,41 @@
 # PostgreSQL Row-Level Security (RLS) Implementation
 
-This document describes the PostgreSQL Row-Level Security implementation for this Django application.
+This document describes the PostgreSQL Row-Level Security implementation for this Django application using the **django-postgres-rls** library.
 
 ## Overview
 
-Row-Level Security (RLS) is a PostgreSQL feature that restricts which rows can be accessed or modified by database users. In this application, RLS ensures that regular users can only access resources associated with buildings they have permissions for.
+Row-Level Security (RLS) is a PostgreSQL feature that restricts which rows can be accessed or modified by database users. This application uses the [django-postgres-rls](https://github.com/obayemi/django-postgres-rls) library to implement RLS with role-based access control.
 
 ## Architecture
 
 ### Components
 
-1. **Migration** (`buildings/migrations/0002_setup_rls.py`)
-   - Enables RLS on all tables
-   - Creates helper functions
-   - Defines security policies
+1. **django-postgres-rls Library**
+   - Provides `PostgresRLSMiddleware` for automatic role switching
+   - Offers `RLSModel` mixin for declarative policy definition
+   - Handles session variables and role management
+   - Generates migration operations automatically
 
 2. **Middleware** (`config/middleware.py`)
-   - Sets the current user ID in PostgreSQL session
-   - Executes before each request
+   - `JWTClaimsMiddleware` - Parses JWT token and extracts claims
+   - `RoleManagementMiddleware` - Determines user role from claims and headers
+   - `ProjectRLSMiddleware` - Switches PostgreSQL roles using django-postgres-rls
 
-3. **Session Variable** (`app.current_user_id`)
-   - Stores the authenticated user's UUID
+3. **Models** (`accounts/models.py` and `buildings/models.py`)
+   - Inherit from `RLSModel` mixin
+   - Define RLS policies declaratively using `rls_policies` Meta attribute
+   - Use `CurrentUserId()` expression for type-safe session variable access
+
+4. **Session Variables**
+   - `app.current_user_id` - Stores authenticated user's UUID
+   - Set automatically by the middleware
    - Used by RLS policies to determine access
+
+5. **PostgreSQL Roles**
+   - `app_user` - Regular users with limited access
+   - `app_staff` - Staff users with elevated access
+   - `app_superuser` - Superusers with full access
+   - Automatically created on migrate (configurable)
 
 ## Access Rules
 
@@ -32,10 +46,32 @@ Row-Level Security (RLS) is a PostgreSQL feature that restricts which rows can b
 | **Staff/Superuser** | All users | ✓ | All users | All users |
 | **Regular User** | Own record only | ✗ | Own record only | ✗ |
 
-**Policies:**
-- `users_staff_all`: Staff/superusers have full access
-- `users_see_self`: Users can view their own record
-- `users_update_self`: Users can update their own record
+**Policies (Declarative):**
+```python
+rls_policies = [
+    RlsPolicy(
+        role_name='app_superuser',
+        command=PolicyCommand.ALL,
+        using='true',
+    ),
+    RlsPolicy(
+        role_name='app_staff',
+        command=PolicyCommand.ALL,
+        using='true',
+    ),
+    RlsPolicy(
+        role_name='app_user',
+        command=PolicyCommand.SELECT,
+        using=Q(id=CurrentUserId()),
+    ),
+    RlsPolicy(
+        role_name='app_user',
+        command=PolicyCommand.UPDATE,
+        using=Q(id=CurrentUserId()),
+        with_check=Q(id=CurrentUserId()),
+    ),
+]
+```
 
 ### Buildings Table
 
@@ -44,18 +80,12 @@ Row-Level Security (RLS) is a PostgreSQL feature that restricts which rows can b
 | **Staff/Superuser** | All buildings | ✓ | All buildings | All buildings |
 | **Regular User** | Associated buildings only | ✗ | ✗ | ✗ |
 
-**Policies:**
-- `buildings_staff_all`: Staff/superusers have full access
-- `buildings_user_select`: Users see only buildings linked via `user_buildings` table
-
 **Access Rule:**
-```sql
 User can see building IF EXISTS(
     SELECT 1 FROM user_buildings
     WHERE user_id = current_user_id
     AND building_id = buildings.id
 )
-```
 
 ### Devices Table
 
@@ -64,17 +94,8 @@ User can see building IF EXISTS(
 | **Staff/Superuser** | All devices | ✓ | All devices | All devices |
 | **Regular User** | Devices in accessible buildings | Devices in accessible buildings | Devices in accessible buildings | Devices in accessible buildings |
 
-**Policies:**
-- `devices_staff_all`: Staff/superusers have full access
-- `devices_user_select`: Users see devices in accessible buildings
-- `devices_user_insert`: Users can add devices to accessible buildings
-- `devices_user_update`: Users can update devices in accessible buildings
-- `devices_user_delete`: Users can delete devices from accessible buildings
-
 **Access Rule:**
-```sql
-User can access device IF has_building_access(device.building_id)
-```
+User can access device IF building is in accessible buildings via user_buildings table.
 
 ### UserBuilding Table
 
@@ -83,34 +104,7 @@ User can access device IF has_building_access(device.building_id)
 | **Staff/Superuser** | All associations | ✓ | All associations | All associations |
 | **Regular User** | Own associations only | ✗ | ✗ | ✗ |
 
-**Policies:**
-- `user_buildings_staff_all`: Staff/superusers have full access
-- `user_buildings_user_select`: Users see only their own building associations
-
 **Note:** Only staff can create/modify building associations. Regular users have read-only access to their associations.
-
-## Helper Functions
-
-### `is_staff_or_superuser()`
-Returns `TRUE` if the current user (from session) is staff or superuser.
-
-```sql
-SELECT is_staff_or_superuser();
-```
-
-### `get_current_user_id()`
-Returns the current user's UUID from the session variable.
-
-```sql
-SELECT get_current_user_id();
-```
-
-### `has_building_access(building_uuid)`
-Returns `TRUE` if the current user has access to the specified building.
-
-```sql
-SELECT has_building_access('550e8400-e29b-41d4-a716-446655440000'::uuid);
-```
 
 ## How It Works
 
@@ -118,24 +112,27 @@ SELECT has_building_access('550e8400-e29b-41d4-a716-446655440000'::uuid);
 
 1. **User makes API request** with JWT token
 2. **Django authentication** validates token and sets `request.user`
-3. **RLS Middleware** executes:
-   ```python
-   cursor.execute(
-       "SELECT set_config('app.current_user_id', %s, true)",
-       [user_id]
-   )
-   ```
-4. **PostgreSQL session** now has `app.current_user_id` set
-5. **Database queries** are automatically filtered by RLS policies
-6. **User receives** only data they have permission to see
+3. **JWTClaimsMiddleware** extracts JWT claims (default_role, allowed_roles, etc.)
+4. **RoleManagementMiddleware** determines active role from claims and X-User-Role header
+5. **ProjectRLSMiddleware** (from django-postgres-rls):
+   - Maps application role to PostgreSQL role
+   - Executes `SET LOCAL ROLE <pg_role>`
+   - Sets `app.current_user_id` session variable
+6. **PostgreSQL applies RLS policies** automatically to all queries
+7. **Response generated** with filtered data
+8. **Middleware resets role** with `RESET ROLE`
 
 ### Example: User Accessing Buildings
 
 ```python
 # User makes request: GET /api/buildings/
 
-# Middleware sets session variable:
-# app.current_user_id = 'user-uuid-here'
+# Middleware flow:
+# 1. JWTClaimsMiddleware extracts: default_role='user', allowed_roles=['user']
+# 2. RoleManagementMiddleware sets: request.user_role = 'user'
+# 3. ProjectRLSMiddleware maps 'user' -> 'app_user'
+# 4. Executes: SET LOCAL ROLE app_user
+# 5. Sets: app.current_user_id = 'user-uuid-here'
 
 # Django ORM query:
 buildings = Building.objects.all()
@@ -151,12 +148,186 @@ buildings = Building.objects.all()
 # User only receives buildings they have access to
 ```
 
+## Configuration
+
+### Settings (config/settings.py)
+
+```python
+# Database with ATOMIC_REQUESTS
+DATABASES = {
+    'default': {
+        **config('DATABASE_URL', ...),
+        'ATOMIC_REQUESTS': True,  # Required for django-postgres-rls
+    }
+}
+
+# Django PostgreSQL RLS Configuration
+POSTGRES_RLS_VALID_ROLES = frozenset([
+    'app_user',
+    'app_staff',
+    'app_superuser',
+])
+
+POSTGRES_RLS_ROLE_MAPPING = {
+    'user': 'app_user',
+    'staff': 'app_staff',
+    'superuser': 'app_superuser',
+}
+
+# Auto-create roles on migrate (recommended for development)
+POSTGRES_RLS_AUTO_CREATE_ROLES = True
+```
+
+### Middleware Order
+
+```python
+MIDDLEWARE = [
+    'django.middleware.security.SecurityMiddleware',
+    'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.middleware.common.CommonMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    # JWT and RLS middlewares - must be after AuthenticationMiddleware
+    'config.middleware.JWTClaimsMiddleware',      # 1. Parse JWT claims
+    'config.middleware.RoleManagementMiddleware',  # 2. Determine role
+    'config.middleware.ProjectRLSMiddleware',      # 3. Switch PostgreSQL roles
+    'django.contrib.messages.middleware.MessageMiddleware',
+    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+]
+```
+
+## Defining RLS Policies
+
+### Using RLSModel Mixin
+
+All models inherit from `RLSModel` and define policies declaratively:
+
+```python
+from django.db import models
+from django.db.models import Q
+from django_postgres_rls import RLSModel, RlsPolicy, PolicyCommand, CurrentUserId
+
+class Building(RLSModel, models.Model):
+    name = models.CharField(max_length=255)
+    # ... other fields ...
+
+    class Meta:
+        db_table = 'buildings'
+
+        # Declarative RLS policies
+        rls_policies = [
+            # Superusers have full access
+            RlsPolicy(
+                role_name='app_superuser',
+                command=PolicyCommand.ALL,
+                using='true',
+            ),
+            # Regular users can only see buildings they have access to
+            RlsPolicy(
+                role_name='app_user',
+                command=PolicyCommand.SELECT,
+                using="""EXISTS(
+                    SELECT 1 FROM user_buildings
+                    WHERE user_id = current_setting('app.current_user_id', false)::uuid
+                    AND building_id = buildings.id
+                )""",
+            ),
+        ]
+```
+
+### Policy Components
+
+- **role_name**: PostgreSQL role (e.g., 'app_user', 'app_staff', 'app_superuser')
+- **command**: Operation type (`PolicyCommand.SELECT`, `INSERT`, `UPDATE`, `DELETE`, `ALL`)
+- **using**: USING clause (can be Q object or raw SQL)
+- **with_check**: WITH CHECK clause for INSERT/UPDATE (optional)
+
+### Using CurrentUserId() Expression
+
+For simple user ID checks, use the `CurrentUserId()` expression:
+
+```python
+RlsPolicy(
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
+    using=Q(owner_id=CurrentUserId()),
+)
+```
+
+This is type-safe and generates: `current_setting('app.current_user_id', false)::uuid`
+
+### Complex Policies with Raw SQL
+
+For complex policies involving subqueries:
+
+```python
+RlsPolicy(
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
+    using="""EXISTS(
+        SELECT 1 FROM user_buildings
+        WHERE user_id = current_setting('app.current_user_id', false)::uuid
+        AND building_id = buildings.id
+    )""",
+)
+```
+
+## Migration Management
+
+### Applying RLS
+
+The `0003_rls_django_postgres_rls.py` migration uses django-postgres-rls utilities:
+
+```python
+from django_postgres_rls import generate_rls_migration_operations
+
+def get_operations():
+    from accounts.models import User
+    from buildings.models import Building, Device, UserBuilding
+
+    operations = []
+    operations.extend(generate_rls_migration_operations(User))
+    operations.extend(generate_rls_migration_operations(Building))
+    operations.extend(generate_rls_migration_operations(Device))
+    operations.extend(generate_rls_migration_operations(UserBuilding))
+
+    return operations
+
+class Migration(migrations.Migration):
+    dependencies = [
+        ("buildings", "0002_rls_setup"),
+        ("accounts", "0001_initial"),
+    ]
+    operations = get_operations()
+```
+
+### Run Migrations
+
+```bash
+# Apply RLS policies
+uv run python manage.py migrate
+
+# Roles are automatically created if POSTGRES_RLS_AUTO_CREATE_ROLES = True
+```
+
+### Rollback RLS
+
+```bash
+# Rollback to previous migration
+uv run python manage.py migrate buildings 0002_rls_setup
+```
+
 ## Security Considerations
 
-### 1. Staff/Superuser Bypass
-Staff and superuser accounts bypass RLS for regular users. This is by design to allow administrative functions.
+### 1. Role-Based Access Control
+
+The library uses PostgreSQL's `SET LOCAL ROLE` to switch roles per request:
+- Roles are validated against `POSTGRES_RLS_VALID_ROLES` whitelist
+- Role changes are transaction-scoped (automatically cleaned up)
+- Prevents SQL injection through role name validation
 
 ### 2. Database-Level Enforcement
+
 RLS policies are enforced at the **database level**, meaning:
 - They apply to **all** database queries
 - They work even if Django code has bugs
@@ -164,16 +335,29 @@ RLS policies are enforced at the **database level**, meaning:
 - They apply to direct database access
 
 ### 3. Session Variable Scope
-The session variable `app.current_user_id` is set with `LOCAL` scope (third parameter `true` in `set_config`), meaning:
-- It only affects the current transaction
-- It's automatically cleared when the transaction ends
-- It doesn't leak between requests
+
+The session variable `app.current_user_id` is set with `LOCAL` scope:
+- Only affects the current transaction
+- Automatically cleared when transaction ends
+- Doesn't leak between requests
 
 ### 4. Unauthenticated Requests
+
 For unauthenticated requests:
-- Middleware sets `app.current_user_id` to empty string
-- `get_current_user_id()` returns `00000000-0000-0000-0000-000000000000`
+- Middleware sets user ID to `00000000-0000-0000-0000-000000000000`
 - RLS policies deny access (no user has this UUID)
+
+### 5. Automatic Transaction Management
+
+The middleware automatically creates transactions when needed:
+- No strict requirement for `ATOMIC_REQUESTS=True` (but recommended)
+- Ensures `SET LOCAL ROLE` works correctly
+
+### 6. Role Validation on Startup
+
+The library validates configured roles exist in PostgreSQL on first request:
+- Provides clear error messages if roles are missing
+- Can be disabled for CI/CD with `POSTGRES_RLS_SKIP_ROLE_VALIDATION`
 
 ## Testing RLS
 
@@ -203,127 +387,107 @@ curl http://localhost:8000/api/buildings/ \
   -H "Authorization: Bearer <token>"
 ```
 
+### Test Role Switching
+
+```bash
+# Staff user switching to 'user' role
+curl http://localhost:8000/api/buildings/ \
+  -H "Authorization: Bearer <staff-token>" \
+  -H "X-User-Role: user"
+```
+
 ### Verify RLS Directly in PostgreSQL
 
 ```sql
 -- Set user context
 SELECT set_config('app.current_user_id', 'user-uuid', true);
 
+-- Switch to app_user role
+SET LOCAL ROLE app_user;
+
 -- Check what user can see
 SELECT * FROM buildings;  -- Should only show accessible buildings
 
--- Check if user has access to specific building
-SELECT has_building_access('building-uuid'::uuid);
+-- Reset role
+RESET ROLE;
 ```
 
-## Migration Management
+## Configuration Validation
 
-### Apply RLS
+Run Django's system checks to validate your configuration:
+
+```bash
+uv run python manage.py check
+```
+
+This validates:
+- PostgreSQL database backend is configured
+- `ATOMIC_REQUESTS = True` is set
+- Middleware ordering is correct
+- Valid roles are properly configured
+
+## Troubleshooting
+
+### Issue: "Role does not exist" errors
+
+**Solution:** Ensure roles are created. If `POSTGRES_RLS_AUTO_CREATE_ROLES = True`, run migrations:
 
 ```bash
 uv run python manage.py migrate
 ```
 
-### Rollback RLS
-
-```bash
-uv run python manage.py migrate buildings 0001_initial
-```
-
-This will:
-- Drop all RLS policies
-- Drop helper functions
-- Disable RLS on all tables
-
-## Performance Considerations
-
-### Index Requirements
-
-The RLS policies rely on foreign key relationships. Ensure these indexes exist:
+If manual role creation is needed:
 
 ```sql
--- Automatically created by Django:
-CREATE INDEX user_buildings_user_id_idx ON user_buildings(user_id);
-CREATE INDEX user_buildings_building_id_idx ON user_buildings(building_id);
-CREATE INDEX devices_building_id_idx ON devices(building_id);
+CREATE ROLE app_user NOLOGIN;
+CREATE ROLE app_staff NOLOGIN;
+CREATE ROLE app_superuser NOLOGIN;
+
+GRANT app_user TO your_db_user;
+GRANT app_staff TO your_db_user;
+GRANT app_superuser TO your_db_user;
 ```
-
-### Query Performance
-
-RLS policies add WHERE clauses to queries. For optimal performance:
-
-1. **Use select_related/prefetch_related** in Django ORM
-2. **Keep user_buildings table small** per user
-3. **Monitor slow queries** with PostgreSQL's slow query log
-
-### SECURITY DEFINER Functions
-
-Helper functions use `SECURITY DEFINER` to ensure:
-- They run with privileges of the function owner
-- They can access all tables regardless of RLS
-- They safely check permissions without exposing data
-
-## Troubleshooting
 
 ### Issue: "No rows returned" when there should be data
 
 **Check:**
-1. Is middleware enabled in `settings.MIDDLEWARE`?
+1. Is middleware enabled in settings?
 2. Is user authenticated?
 3. Does user have `user_buildings` associations?
-4. Is RLS migration applied?
+4. Run `python manage.py check` to validate configuration
 
-```sql
--- Verify RLS is enabled
-SELECT schemaname, tablename, rowsecurity
-FROM pg_tables
-WHERE tablename IN ('users', 'buildings', 'devices', 'user_buildings');
+### Issue: Configuration validation errors
 
--- Verify policies exist
-SELECT * FROM pg_policies
-WHERE tablename IN ('users', 'buildings', 'devices', 'user_buildings');
+Run system checks for detailed error messages:
+
+```bash
+uv run python manage.py check
 ```
 
-### Issue: "Permission denied" errors
+## Benefits of django-postgres-rls
 
-**Check:**
-1. Are functions created with `SECURITY DEFINER`?
-2. Does database user have EXECUTE permission on functions?
+### Compared to Homebrew Solution
 
-```sql
--- Grant execute permissions if needed
-GRANT EXECUTE ON FUNCTION is_staff_or_superuser() TO PUBLIC;
-GRANT EXECUTE ON FUNCTION get_current_user_id() TO PUBLIC;
-GRANT EXECUTE ON FUNCTION has_building_access(UUID) TO PUBLIC;
-```
+**Before (Homebrew):**
+- ❌ Manual SQL migrations for policies
+- ❌ No validation or type safety
+- ❌ Hard to maintain and update policies
+- ❌ No automatic role creation
+- ❌ Manual session variable management
 
-### Issue: Staff users seeing limited data
-
-**Check:**
-1. Verify user's `is_staff` or `is_superuser` flag in database
-2. Check if session variable is being set correctly
-
-```python
-# In Django shell
-from django.contrib.auth import get_user_model
-User = get_user_model()
-
-user = User.objects.get(email='admin@example.com')
-print(f"is_staff: {user.is_staff}")
-print(f"is_superuser: {user.is_superuser}")
-```
-
-## Best Practices
-
-1. **Always test RLS policies** after deployment
-2. **Monitor query performance** to ensure policies are efficient
-3. **Keep helper functions simple** to avoid performance overhead
-4. **Document any policy changes** in migration files
-5. **Use transactions** to ensure session variables are properly scoped
-6. **Test with multiple user roles** to verify access restrictions
+**After (django-postgres-rls):**
+- ✅ Declarative policy definition in models
+- ✅ Type-safe with `CurrentUserId()` and Q objects
+- ✅ Automatic migration generation
+- ✅ Automatic role creation on migrate
+- ✅ Built-in validation and system checks
+- ✅ Automatic transaction management
+- ✅ Clean separation of concerns
+- ✅ Well-tested and maintained library
 
 ## Additional Resources
 
+- [django-postgres-rls GitHub](https://github.com/obayemi/django-postgres-rls)
+- [django-postgres-rls README](../django-postgres-rls/README.md)
 - [PostgreSQL RLS Documentation](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
-- [Django Database Functions](https://docs.djangoproject.com/en/stable/ref/models/database-functions/)
-- [PostgreSQL set_config](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADMIN-SET)
+- [Django Middleware Documentation](https://docs.djangoproject.com/en/stable/topics/http/middleware/)

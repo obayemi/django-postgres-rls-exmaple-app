@@ -23,10 +23,5 @@ dev = [
     "pytest-django>=4.11.1",
 ]
 
-[tool.uv.workspace]
-members = [
-    "django-postgres-rls",
-]
-
 [tool.uv.sources]
 django-postgres-rls = { workspace = true }

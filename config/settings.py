@@ -87,11 +87,14 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
 DATABASES = {
-    'default': config(
-        'DATABASE_URL',
-        default='postgresql://postgres:postgres@db:5432/django_db',
-        cast=lambda url: dj_database_url.parse(url, conn_max_age=600, conn_health_checks=True)
-    )
+    'default': {
+        **config(
+            'DATABASE_URL',
+            default='postgresql://postgres:postgres@db:5432/django_db',
+            cast=lambda url: dj_database_url.parse(url, conn_max_age=600, conn_health_checks=True)
+        ),
+        'ATOMIC_REQUESTS': True,  # Required for django-postgres-rls
+    }
 }
 
 
@@ -167,3 +170,19 @@ SIMPLE_JWT = {
     'USER_ID_FIELD': 'id',
     'USER_ID_CLAIM': 'user_id',
 }
+
+# Django PostgreSQL RLS Configuration
+POSTGRES_RLS_VALID_ROLES = frozenset([
+    'app_user',
+    'app_staff',
+    'app_superuser',
+])
+
+POSTGRES_RLS_ROLE_MAPPING = {
+    'user': 'app_user',
+    'staff': 'app_staff',
+    'superuser': 'app_superuser',
+}
+
+# Auto-create roles on migrate (recommended for development)
+POSTGRES_RLS_AUTO_CREATE_ROLES = True

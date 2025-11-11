@@ -1,5 +1,7 @@
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
+from django.db.models import Q
+from django_postgres_rls import RLSModel, RlsPolicy, PolicyCommand, CurrentUserId
 import uuid
 
 
@@ -30,7 +32,7 @@ class UserManager(BaseUserManager):
         return self.create_user(email, password, **extra_fields)
 
 
-class User(AbstractUser):
+class User(RLSModel, AbstractUser):
     """
     Custom User model that uses email as the primary identifier
     instead of username.
@@ -43,6 +45,35 @@ class User(AbstractUser):
     REQUIRED_FIELDS = []
 
     objects = UserManager()
+
+    # RLS Policies using django-postgres-rls (defined as class attribute)
+    rls_policies = [
+        # Superusers have full access to all users
+        RlsPolicy(
+            role_name='app_superuser',
+            command=PolicyCommand.ALL,
+            using='true',
+        ),
+        # Staff have full access to all users
+        RlsPolicy(
+            role_name='app_staff',
+            command=PolicyCommand.ALL,
+            using='true',
+        ),
+        # Regular users can only see themselves
+        RlsPolicy(
+            role_name='app_user',
+            command=PolicyCommand.SELECT,
+            using=Q(id=CurrentUserId(output_field=models.UUIDField())),
+        ),
+        # Regular users can only update themselves
+        RlsPolicy(
+            role_name='app_user',
+            command=PolicyCommand.UPDATE,
+            using=Q(id=CurrentUserId(output_field=models.UUIDField())),
+            with_check=Q(id=CurrentUserId(output_field=models.UUIDField())),
+        ),
+    ]
 
     class Meta:
         db_table = 'users'
