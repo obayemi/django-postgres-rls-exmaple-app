@@ -8,7 +8,8 @@
       "Bash(jj log:*)",
       "Bash(jj describe:*)",
       "Bash(jj status:*)",
-      "Bash(jj commit -m \"$(cat <<''EOF''\nfeat: simplify RLS with two-role system and automatic role assignment\n\nReplace three-role system (app_user/app_staff/app_superuser) with simplified two-role model. Users now automatically receive correct PostgreSQL role (app_user or app_superuser) based on is_superuser flag via RlsUser mixin. Eliminates need for app_staff role while maintaining security boundaries. Includes comprehensive test coverage for role assignment logic.\nEOF\n)\")"
+      "Bash(jj commit -m \"$(cat <<''EOF''\nfeat: simplify RLS with two-role system and automatic role assignment\n\nReplace three-role system (app_user/app_staff/app_superuser) with simplified two-role model. Users now automatically receive correct PostgreSQL role (app_user or app_superuser) based on is_superuser flag via RlsUser mixin. Eliminates need for app_staff role while maintaining security boundaries. Includes comprehensive test coverage for role assignment logic.\nEOF\n)\")",
+      "Bash(jj commit:*)"
     ],
     "deny": [],
     "ask": []

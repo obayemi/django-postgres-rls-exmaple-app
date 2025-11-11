@@ -57,10 +57,8 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
-    # JWT and RLS middlewares - must be after AuthenticationMiddleware and in this order
-    'config.middleware.JWTClaimsMiddleware',      # 1. Parse JWT and add claims to request
-    'config.middleware.RoleManagementMiddleware',  # 2. Determine role from claims + headers
-    'config.middleware.ProjectRLSMiddleware',      # 3. Switch PostgreSQL roles via django-postgres-rls package
+    # RLS middleware - automatically uses User.get_postgres_role() from RlsUser mixin
+    'django_postgres_rls.PostgresRLSMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
