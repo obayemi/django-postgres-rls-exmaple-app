@@ -67,6 +67,12 @@ def __getattr__(name):
     elif name == "rls_role":
         from .middleware import rls_role
         return rls_role
+    elif name == "SessionVar":
+        from .expressions import SessionVar
+        return SessionVar
+    elif name == "CurrentUserId":
+        from .expressions import CurrentUserId
+        return CurrentUserId
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
@@ -80,6 +86,9 @@ __all__ = [
     "RlsManyToManyField",
     "PolicyCommand",
     "PolicyMode",
+    # Database expressions
+    "SessionVar",
+    "CurrentUserId",
     # Migration utilities
     "generate_rls_migration_operations",
     "generate_rls_migration_code",
