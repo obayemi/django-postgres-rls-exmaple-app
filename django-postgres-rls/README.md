@@ -10,6 +10,7 @@ A Django middleware package for implementing PostgreSQL Row-Level Security using
 - **Transaction-Scoped**: Role changes are scoped to the current transaction using `SET LOCAL ROLE`
 - **Startup Role Validation**: Validates configured roles exist in PostgreSQL on first request
 - **Declarative Policy Definition**: Define RLS policies in your Django models using the `RLSModel` mixin
+- **Session Variable Expressions**: Django F-like expressions (`SessionVar`, `CurrentUserId`) for clean, type-safe policy definitions
 - **Many-to-Many Support**: `RlsManyToManyField` automatically applies RLS policies to through tables
 - **Migration Generation**: Automatically generate migration code for RLS policies
 - **Auto-Apply on Migrate**: Optionally apply RLS policies automatically after migrations
@@ -239,8 +240,8 @@ Use the `RLSModel` mixin to define RLS policies declaratively:
 ```python
 # myapp/models.py
 from django.db import models
-from django.db.models import Q, F
-from django_postgres_rls import RLSModel, RlsPolicy, PolicyCommand, PolicyMode
+from django.db.models import Q
+from django_postgres_rls import RLSModel, RlsPolicy, PolicyCommand, CurrentUserId
 
 
 class Document(RLSModel, models.Model):
@@ -254,14 +255,14 @@ class Document(RLSModel, models.Model):
             RlsPolicy(
                 role_name='app_user',
                 command=PolicyCommand.SELECT,
-                using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
+                using=Q(is_public=True) | Q(owner_id=CurrentUserId())
             ),
             # Users can only insert documents with themselves as owner
             RlsPolicy(
                 role_name='app_user',
                 command=PolicyCommand.INSERT,
                 using='true',
-                with_check="owner_id = current_setting('app.current_user_id')::int"
+                with_check=Q(owner_id=CurrentUserId())
             ),
             # Staff can see all documents
             RlsPolicy(
@@ -373,29 +374,43 @@ The `RlsPolicy` dataclass defines a PostgreSQL RLS policy with the following par
 ### Policy Examples
 
 ```python
-from django_postgres_rls import RlsPolicy, PolicyCommand, PolicyMode
-from django.db.models import Q, F
+from django_postgres_rls import RlsPolicy, PolicyCommand, PolicyMode, CurrentUserId, SessionVar
+from django.db.models import Q, CharField
 
-# Simple owner-based policy
+# Simple owner-based policy (using CurrentUserId)
 RlsPolicy(
     role_name='app_user',
     command=PolicyCommand.SELECT,
-    using="owner_id = current_setting('app.current_user_id')::int"
+    using=Q(owner_id=CurrentUserId())
 )
 
-# Using Django Q objects
+# Using Django Q objects with session variables
 RlsPolicy(
     role_name='app_user',
     command=PolicyCommand.SELECT,
-    using=Q(is_public=True) | Q(owner_id=F('current_user_id'))
+    using=Q(is_public=True) | Q(owner_id=CurrentUserId())
 )
 
 # Different USING and WITH CHECK
 RlsPolicy(
     role_name='app_user',
     command=PolicyCommand.UPDATE,
-    using=Q(owner_id=F('current_user_id')),  # Can only update own rows
-    with_check=Q(owner_id=F('current_user_id')) & Q(status='draft')  # Can only set to draft
+    using=Q(owner_id=CurrentUserId()),  # Can only update own rows
+    with_check=Q(owner_id=CurrentUserId()) & Q(status='draft')  # Can only set to draft
+)
+
+# Multiple session variables
+RlsPolicy(
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
+    using=Q(owner_id=CurrentUserId()) & Q(organization_id=SessionVar('app.current_org_id'))
+)
+
+# Custom session variable with type
+RlsPolicy(
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
+    using=Q(tenant_code=SessionVar('app.tenant_code', output_field=CharField(max_length=50)))
 )
 
 # Restrictive policy (must pass)
@@ -410,9 +425,109 @@ RlsPolicy(
 RlsPolicy(
     role_name='app_user',
     command=PolicyCommand.SELECT,
-    using=Q(owner_id=F('current_user_id')),
+    using=Q(owner_id=CurrentUserId()),
     mode=PolicyMode.PERMISSIVE  # OR can be owner
 )
+
+# Raw SQL (when needed for advanced cases)
+RlsPolicy(
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
+    using="owner_id = current_setting('app.current_user_id')::int"
+)
+```
+
+### Session Variable Expressions
+
+Instead of using raw SQL strings or incorrect `F()` references for PostgreSQL session variables, use the provided Django-compatible expressions:
+
+#### `CurrentUserId()` - Convenience Expression
+
+The most common use case - accessing the current user's ID from the session:
+
+```python
+from django_postgres_rls import CurrentUserId
+from django.db.models import Q
+
+RlsPolicy(
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
+    using=Q(owner_id=CurrentUserId())
+)
+```
+
+This is equivalent to the raw SQL: `current_setting('app.current_user_id')::integer`
+
+#### `SessionVar()` - Generic Session Variable Access
+
+For accessing any PostgreSQL session variable set via `set_config()`:
+
+```python
+from django_postgres_rls import SessionVar
+from django.db.models import Q, CharField, IntegerField
+
+# Integer session variable (default)
+RlsPolicy(
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
+    using=Q(organization_id=SessionVar('app.current_org_id'))
+)
+
+# String session variable with explicit type
+RlsPolicy(
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
+    using=Q(tenant_code=SessionVar('app.tenant_code', output_field=CharField(max_length=50)))
+)
+
+# Handle missing variables gracefully (returns NULL if not set)
+RlsPolicy(
+    role_name='app_user',
+    command=PolicyCommand.SELECT,
+    using=Q(owner_id=SessionVar('app.current_user_id', missing_ok=True))
+)
+```
+
+**Parameters:**
+- `variable_name` (str): PostgreSQL configuration parameter name (e.g., `'app.current_user_id'`)
+- `output_field` (Field, optional): Django field for type casting (default: `IntegerField()`)
+- `missing_ok` (bool, optional): If `True`, returns `NULL` when variable doesn't exist instead of raising error (default: `False`)
+
+**Why use SessionVar/CurrentUserId?**
+
+❌ **Don't** use raw SQL strings - hard to maintain:
+```python
+using="owner_id = current_setting('app.current_user_id')::int"
+```
+
+❌ **Don't** use `F('current_user_id')` - incorrect, tries to reference a field:
+```python
+using=Q(owner_id=F('current_user_id'))  # ERROR: No such field!
+```
+
+✅ **Do** use `CurrentUserId()` - clean, type-safe:
+```python
+using=Q(owner_id=CurrentUserId())
+```
+
+**Benefits:**
+- ✅ **Type-safe**: Proper type casting with `output_field`
+- ✅ **Composable**: Works seamlessly in complex Q object expressions
+- ✅ **Maintainable**: Single source of truth for variable names
+- ✅ **Django-native**: Integrates with ORM, migrations, and queries
+- ✅ **Validated**: Compiles to correct SQL automatically
+
+**SQL Compilation:**
+
+```python
+SessionVar('app.current_user_id')
+# Compiles to: current_setting('app.current_user_id', false)::integer
+
+SessionVar('app.tenant_code', output_field=CharField(max_length=50))
+# Compiles to: current_setting('app.tenant_code', false)::varchar(50)
+
+CurrentUserId()
+# Compiles to: current_setting('app.current_user_id', false)::integer
 ```
 
 ## Configuration
@@ -666,8 +781,8 @@ Django's many-to-many relationships create intermediate "through" tables that al
 
 ```python
 from django.db import models
-from django.db.models import Q, F
-from django_postgres_rls import RlsPolicy, RlsManyToManyField, PolicyCommand, RLSModel
+from django.db.models import Q
+from django_postgres_rls import RlsPolicy, RlsManyToManyField, PolicyCommand, RLSModel, CurrentUserId
 
 class Document(RLSModel, models.Model):
     title = models.CharField(max_length=200)
@@ -681,7 +796,7 @@ class Document(RLSModel, models.Model):
                 role_name='app_user',
                 command=PolicyCommand.ALL,
                 # Users can only see collaborations for documents they own or collaborate on
-                using=Q(document__owner_id=F('current_user_id')) | Q(user_id=F('current_user_id'))
+                using=Q(document__owner_id=CurrentUserId()) | Q(user_id=CurrentUserId())
             ),
             RlsPolicy(
                 role_name='app_staff',
@@ -697,7 +812,7 @@ class Document(RLSModel, models.Model):
             RlsPolicy(
                 role_name='app_user',
                 command=PolicyCommand.ALL,
-                using=Q(owner_id=F('current_user_id'))
+                using=Q(owner_id=CurrentUserId())
             ),
         ]
 ```
@@ -729,13 +844,13 @@ class Document(RLSModel, models.Model):
             RlsPolicy(
                 role_name='app_user',
                 command=PolicyCommand.SELECT,
-                using=Q(document__owner_id=F('current_user_id')) | Q(user_id=F('current_user_id'))
+                using=Q(document__owner_id=CurrentUserId()) | Q(user_id=CurrentUserId())
             ),
             RlsPolicy(
                 role_name='app_user',
                 command=PolicyCommand.INSERT,
                 # Users can only add collaborators to their own documents
-                with_check=Q(document__owner_id=F('current_user_id'))
+                with_check=Q(document__owner_id=CurrentUserId())
             ),
         ],
     )
@@ -745,7 +860,7 @@ class Document(RLSModel, models.Model):
             RlsPolicy(
                 role_name='app_user',
                 command=PolicyCommand.ALL,
-                using=Q(owner_id=F('current_user_id'))
+                using=Q(owner_id=CurrentUserId())
             ),
         ]
 ```
