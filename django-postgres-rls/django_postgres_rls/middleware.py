@@ -805,14 +805,25 @@ class PostgresRLSMiddleware(MiddlewareMixin):
 
 @contextmanager
 def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id',
-             valid_roles=None, ensure_transaction=True):
+             valid_roles=None):
     """
     Context manager for explicit PostgreSQL role switching with RLS.
 
     This allows you to temporarily switch to a specific PostgreSQL role
     and optionally set a user ID for the duration of a code block.
 
-    Uses the same core SQL execution logic as the middleware for consistency.
+    Implementation Note:
+    ---------------------
+    This context manager manually saves and restores the previous role because
+    PostgreSQL's SET LOCAL ROLE is transaction-scoped, not savepoint-scoped.
+    While ROLLBACK TO SAVEPOINT would revert SET LOCAL commands, RELEASE SAVEPOINT
+    does not, and we cannot rollback savepoints without losing data changes.
+    Therefore, manual role restoration is the only correct approach for supporting
+    nested contexts without losing work.
+
+    The context manager always creates a savepoint (or transaction if needed) to
+    ensure SET LOCAL ROLE works correctly, but relies on manual restoration for
+    proper role cleanup.
 
     Args:
         role_name: PostgreSQL role name to switch to
@@ -820,38 +831,37 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
         session_uid_variable: Session variable name for user ID (default: 'app.current_user_id')
         valid_roles: Optional set/list of valid roles for validation
                      If None, no validation is performed
-        ensure_transaction: If True (default), ensures context runs in a transaction.
-                           If False, skips transaction check (use with caution!)
 
     Yields:
         None
 
     Raises:
         ValueError: If role_name is not in valid_roles (when provided)
-        ImproperlyConfigured: If configuration is invalid or no transaction exists
-        RuntimeError: If not in a transaction and ensure_transaction=True
+        ImproperlyConfigured: If configuration is invalid
 
     Example:
-        # Basic usage (requires transaction.atomic() wrapper)
-        with transaction.atomic():
-            with rls_role('app_user'):
-                # All queries here execute as app_user
-                MyModel.objects.all()
+        # Basic usage (automatically creates transaction/savepoint)
+        with rls_role('app_user'):
+            # All queries here execute as app_user
+            MyModel.objects.all()
 
         # With user ID
-        with transaction.atomic():
-            with rls_role('app_user', user_id=123):
-                # Queries execute as app_user with user_id=123 in session
-                MyModel.objects.filter(owner_id=123)
+        with rls_role('app_user', user_id=123):
+            # Queries execute as app_user with user_id=123 in session
+            MyModel.objects.filter(owner_id=123)
+
+        # Nested contexts work correctly via manual restoration
+        with rls_role('app_user', user_id=1):
+            # Executing as app_user
+            with rls_role('app_staff'):
+                # Executing as app_staff
+                pass
+            # Manually restored to app_user
+        # Manually restored to original role
 
         # With validation
         valid_roles = {'app_user', 'app_staff', 'app_superuser'}
-        with transaction.atomic():
-            with rls_role('app_user', valid_roles=valid_roles):
-                MyModel.objects.all()
-
-        # Automatic transaction management
-        with rls_role('app_user'):  # Will create transaction if needed
+        with rls_role('app_user', valid_roles=valid_roles):
             MyModel.objects.all()
     """
     # Validate role if valid_roles provided - use shared validation logic
@@ -861,19 +871,18 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
     # Sanitize user_id - use shared sanitization logic
     user_id_str = _sanitize_user_id(user_id)
 
-    # Check if we're in a transaction
-    needs_transaction = ensure_transaction and not connection.in_atomic_block
+    logger.debug(
+        f"RLS Context: Setting role to '{role_name}' "
+        f"(in_transaction={connection.in_atomic_block})"
+    )
 
-    if needs_transaction:
-        logger.debug(
-            f"RLS Context: Not in transaction, creating atomic block for role '{role_name}'"
-        )
-
-    # Define the core logic
-    def _execute_role_switch():
+    # Always use atomic with savepoint=True to ensure SET LOCAL ROLE works
+    # Note: Savepoints don't auto-revert SET LOCAL on RELEASE, so we must manually restore
+    with transaction.atomic(savepoint=True):
         cursor = None
         previous_role = None
         previous_user_id = None
+
         try:
             cursor = connection.cursor()
 
@@ -884,44 +893,40 @@ def rls_role(role_name, user_id=None, session_uid_variable='app.current_user_id'
             # Use current_setting with missing_ok=true to avoid errors if variable doesn't exist
             cursor.execute(f"SELECT current_setting('{session_uid_variable}', true)")
             previous_user_id = cursor.fetchone()[0]
-            # Will be NULL/None if not set
 
             # Use shared SQL execution logic for consistency with middleware
             _execute_set_role(cursor, role_name, user_id_str, session_uid_variable)
-            logger.debug(f"RLS Context: Role set to '{role_name}' via shared logic")
+            logger.debug(
+                f"RLS Context: Role set to '{role_name}' "
+                f"(previous='{previous_role}')"
+            )
 
+            # Yield control to the caller
             yield
 
         finally:
             # Always restore previous role when exiting context
-            if cursor:
+            # This is necessary because SET LOCAL persists for the entire transaction,
+            # not just the savepoint scope
+            if cursor and previous_role:
                 try:
-                    if previous_role:
-                        from psycopg2 import sql
-                        # Restore to previous role (which might be another SET LOCAL ROLE)
-                        cursor.execute(
-                            sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(previous_role))
-                        )
-                        logger.debug(f"RLS Context: Role restored to '{previous_role}'")
+                    from psycopg2 import sql
+                    # Restore to previous role
+                    cursor.execute(
+                        sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(previous_role))
+                    )
+                    logger.debug(f"RLS Context: Role restored to '{previous_role}'")
 
-                        # Restore previous user ID if it was set
-                        if previous_user_id is not None:
-                            cursor.execute(
-                                sql.SQL("SELECT set_config({}, %s, true)").format(
-                                    sql.Literal(session_uid_variable)
-                                ),
-                                [previous_user_id]
-                            )
+                    # Restore previous user ID if it was set
+                    if previous_user_id is not None:
+                        cursor.execute(
+                            sql.SQL("SELECT set_config({}, %s, true)").format(
+                                sql.Literal(session_uid_variable)
+                            ),
+                            [previous_user_id]
+                        )
                 except Exception as e:
                     logger.warning(f"Error restoring role in context manager: {e}")
                 finally:
-                    cursor.close()
-
-    # Execute with or without transaction wrapper
-    if needs_transaction:
-        # Wrap in transaction
-        with transaction.atomic():
-            yield from _execute_role_switch()
-    else:
-        # Execute directly
-        yield from _execute_role_switch()
+                    if cursor:
+                        cursor.close()
