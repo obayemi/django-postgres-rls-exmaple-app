@@ -206,6 +206,9 @@ POSTGRES_RLS_ROLE_MAPPING = {
 # Auto-create roles on migrate (recommended for development)
 POSTGRES_RLS_AUTO_CREATE_ROLES = True
 
+# Enable audit logging for RLS operations (role switches, policy applications)
+POSTGRES_RLS_ENABLE_AUDIT_LOG = True
+
 # Paths that should skip RLS (authentication and admin endpoints)
 POSTGRES_RLS_WHITELIST = [
     "/admin/",
@@ -214,3 +217,52 @@ POSTGRES_RLS_WHITELIST = [
     "/api/auth/register/",
     "/api-auth/",
 ]
+
+# Logging Configuration - RLS Audit Logging
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "verbose": {
+            "format": "[{levelname}] {asctime} {name} {message}",
+            "style": "{",
+            "datefmt": "%Y-%m-%d %H:%M:%S",
+        },
+        "audit": {
+            "format": "[AUDIT] {asctime} | {message}",
+            "style": "{",
+            "datefmt": "%Y-%m-%d %H:%M:%S",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "verbose",
+        },
+        "audit_console": {
+            "class": "logging.StreamHandler",
+            "formatter": "audit",
+            "level": "INFO",
+        },
+    },
+    "loggers": {
+        # RLS Audit Logger - logs all role switches and RLS operations
+        "django_postgres_rls.audit": {
+            "handlers": ["audit_console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        # General RLS Logger - logs debug info about RLS operations
+        "django_postgres_rls": {
+            "handlers": ["console"],
+            "level": "DEBUG" if DEBUG else "INFO",
+            "propagate": False,
+        },
+        # Django Database Logger - helpful for debugging SQL queries
+        "django.db.backends": {
+            "handlers": ["console"],
+            "level": "DEBUG" if DEBUG else "WARNING",
+            "propagate": False,
+        },
+    },
+}
