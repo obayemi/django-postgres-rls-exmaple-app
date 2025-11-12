@@ -25,4 +25,4 @@ dev = [
 ]
 
 [tool.uv.sources]
-django-postgres-rls = { workspace = true }
+django-postgres-rls = { git = "https://github.com/obayemi/django-postgres-rls.git", subdirectory = "django-postgres-rls" }

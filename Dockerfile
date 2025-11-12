@@ -6,32 +6,28 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_SYSTEM_PYTHON=1
 
-# Set work directory for the workspace root
-WORKDIR /workspace
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set work directory
+WORKDIR /app
 
 # Install uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
-# Copy workspace root files
-COPY pyproject.toml uv.lock ./
+# Copy dependency files
+COPY pyproject.toml uv.lock* ./
 
-# Copy django-postgres-rls library
-COPY django-postgres-rls/pyproject.toml ./django-postgres-rls/
-COPY django-postgres-rls/django_postgres_rls/ ./django-postgres-rls/django_postgres_rls/
-COPY django-postgres-rls/README.md django-postgres-rls/LICENSE ./django-postgres-rls/
-
-# Copy example_app dependency files
-COPY example_app/pyproject.toml example_app/uv.lock ./example_app/
-
-# Install dependencies from workspace root
+# Install dependencies (will fetch from GitHub)
 RUN uv sync --frozen --no-dev
 
-# Go back to workspace root to copy example_app files
-WORKDIR /workspace
-COPY example_app/ ./example_app/
+# Copy application files
+COPY . .
 
-# Set working directory to example_app
-WORKDIR /workspace/example_app
+# Set working directory to app root
+WORKDIR /app
 
 # Expose port
 EXPOSE 80

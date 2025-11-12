@@ -19,13 +19,13 @@ services:
 
   web:
     build:
-      context: ..
-      dockerfile: example_app/Dockerfile
+      context: .
+      dockerfile: Dockerfile
     command: sh -c "uv run python manage.py migrate && uv run gunicorn config.wsgi:application --bind 0.0.0.0:80 --reload"
     volumes:
       # Named volume for migrations only (two-way sync)
-      - ./accounts/migrations:/workspace/example_app/accounts/migrations
-      - ./buildings/migrations:/workspace/example_app/buildings/migrations
+      - ./accounts/migrations:/app/accounts/migrations
+      - ./buildings/migrations:/app/buildings/migrations
     ports:
       - "9000:80"
     environment:
@@ -40,7 +40,7 @@ services:
         # One-way sync: host -> container (excludes .venv)
         - action: sync
           path: .
-          target: /workspace/example_app
+          target: /app
           ignore:
             - .venv/
             - .jj/
